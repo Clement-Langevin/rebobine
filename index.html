@@ -181,6 +181,7 @@ const POINTS = { facile: 10, moyen: 25, difficile: 40 };
 const dejaTires = new Set();
 let niveau = "facile", depart, arrivee, chemin = [], filmsActeur = [];
 let occupe = false, fini = false, pause = false, temps = 120, recherche = 0, dateDefi = "", attente;
+let profil = null; // état du défi du jour depuis Firestore (si connecté)
 
 function $(id) { return document.getElementById(id); }
 
@@ -276,6 +277,11 @@ function ecrire(m) {
   try { localStorage.setItem("rebobine", JSON.stringify(m)); } catch (e) {}
 }
 
+/* Source unique de l'état du défi : Firestore si connecté, sinon localStorage */
+function etatDefi() {
+  return profil || lire();
+}
+
 function hasardFixe(texte) {
   let g = 0;
   for (const c of texte) g = (g * 31 + c.charCodeAt(0)) % 2147483647;
@@ -286,8 +292,8 @@ function hasardFixe(texte) {
 }
 
 function majSerie() {
-  const m = lire();
-  const serie = m.dernier === cleDate() || m.dernier === cleDate(-1) ? m.serie : 0;
+  const m = etatDefi();
+  const serie = m.dernier === cleDate() || m.dernier === cleDate(-1) ? (m.serie || 0) : 0;
   const texte = m.faitAujourdhui === cleDate() ? "Défi du jour terminé ✓ " : "Un nouveau défi chaque jour ";
   $("serie").textContent = texte + "· série : " + serie + " 🔥 · record : " + (m.record || 0);
   $("jour").disabled = m.faitAujourdhui === cleDate();
@@ -422,21 +428,26 @@ async function afficher() {
   $("grille").replaceChildren(...liste.map(carte));
 }
 
-function victoire(liens) {
+async function victoire(liens) {
   fini = true;
   $("titre").textContent = "Gagné en " + liens + " lien(s) !";
   $("defi").lastElementChild.classList.add("gagne");
 
   if (niveau === "jour") {
-    const m = lire();
+    const m = Object.assign({}, etatDefi());
     if (m.dernier !== dateDefi) {
       const hier = dateDefi === cleDate() ? cleDate(-1) : cleDate(-2);
-      m.serie = m.dernier === hier ? m.serie + 1 : 1;
+      m.serie = m.dernier === hier ? (m.serie || 0) + 1 : 1;
       m.record = Math.max(m.serie, m.record || 0);
       m.dernier = dateDefi;
     }
     m.faitAujourdhui = cleDate();
-    ecrire(m);
+    if (window.utilisateur) {
+      await sauverProfil({ serie: m.serie, record: m.record, dernier: m.dernier, faitAujourdhui: m.faitAujourdhui });
+    } else {
+      profil = null;
+      ecrire(m);
+    }
     majSerie();
   }
 
@@ -482,13 +493,10 @@ async function enregistrerScore(liens) {
     const ref = f.doc(f.db, "joueurs", u.uid);
     const snap = await f.getDoc(ref);
     const actuel = snap.exists() ? snap.data() : {};
-    const dernierJour = actuel.dernierDefi || "";
-    const ajoutJour = niveau === "jour" && dernierJour !== dateDefi;
     await f.setDoc(ref, {
       pseudo: window.pseudo,
       points: (actuel.points || 0) + pts,
-      victoires: (actuel.victoires || 0) + 1,
-      dernierDefi: ajoutJour ? dateDefi : dernierJour
+      victoires: (actuel.victoires || 0) + 1
     }, { merge: true });
     $("solution").textContent = "+" + pts + " points au classement 🏆";
   } catch (e) {
@@ -518,6 +526,23 @@ $("champ").onfocus = function () {
   setTimeout(function () { $("champ").scrollIntoView({ behavior: "smooth" }); }, 300);
 };
 
+/* ===== Tolérance aux fautes (accents, casse, fautes de frappe) ===== */
+function normaliser(t) {
+  return (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function distance(a, b) {
+  const m = [];
+  for (let i = 0; i <= a.length; i++) m[i] = [i];
+  for (let j = 0; j <= b.length; j++) m[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1,
+        m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return m[a.length][b.length];
+}
+
 $("champ").oninput = function () {
   clearTimeout(attente);
   const numero = ++recherche;
@@ -528,11 +553,15 @@ $("champ").oninput = function () {
   }
   attente = setTimeout(async function () {
     try {
-      const d = await api("search/multi", "&query=" + encodeURIComponent(q));
+      const d = await api("search/multi", "&query=" + encodeURIComponent(q) + "&include_adult=false");
       if (numero !== recherche) return;
+      const qn = normaliser(q);
       const resultats = d.results
         .filter(function (f) { return f.media_type === "movie" || (f.media_type === "tv" && serieValable(f)); })
-        .map(function (f) { return f.media_type === "tv" ? enSerie(f) : f; });
+        .map(function (f) { return f.media_type === "tv" ? enSerie(f) : f; })
+        .map(function (f) { return { f: f, score: distance(qn, normaliser(f.title)) }; })
+        .sort(function (a, b) { return a.score - b.score; })
+        .map(function (x) { return x.f; });
       $("propositions").replaceChildren(...resultats.slice(0, 5).map(function (f) {
         const b = creer("button");
         b.append(image(f.poster_path), f.title + " (" + annee(f) + ")");
@@ -662,7 +691,7 @@ document.querySelectorAll(".niveau").forEach(function (b) {
 
 $("jour").onclick = function () {
   if (occupe) return;
-  if (lire().faitAujourdhui === cleDate()) {
+  if (etatDefi().faitAujourdhui === cleDate()) {
     $("titre").textContent = "Tu as déjà fait le défi du jour, reviens demain !";
     ouvrirMenu(false);
     return;
@@ -783,7 +812,6 @@ function demanderPseudo(u) {
 
 function afficherCompte() {
   if (window.utilisateur) {
-    const u = window.utilisateur;
     const zone = creer("div", "centre");
     zone.append(creer("p", "", "Connecté : " + (window.pseudo || "…")));
     const sortir = creer("button", "", "Se déconnecter");
@@ -801,6 +829,21 @@ function majCompte() {
   $("compte").textContent = u ? "Connecté : " + (window.pseudo || "…") : "Non connecté";
 }
 
+/* Profil Firestore du défi du jour */
+async function chargerProfil() {
+  if (!window.utilisateur) { profil = null; return; }
+  const f = window.fb;
+  const snap = await f.getDoc(f.doc(f.db, "joueurs", window.utilisateur.uid));
+  profil = snap.exists() ? snap.data() : {};
+}
+
+async function sauverProfil(champs) {
+  if (!window.utilisateur) return;
+  const f = window.fb;
+  await f.setDoc(f.doc(f.db, "joueurs", window.utilisateur.uid), champs, { merge: true });
+  profil = Object.assign(profil || {}, champs);
+}
+
 window.addEventListener("load", function () {
   const attendre = setInterval(function () {
     if (!window.fb) return;
@@ -811,10 +854,13 @@ window.addEventListener("load", function () {
         let p = await pseudoDuCompte(u.uid).catch(function () { return null; });
         if (!p) p = await demanderPseudo(u);
         window.pseudo = p;
+        await chargerProfil().catch(function () { profil = null; });
       } else {
         window.pseudo = null;
+        profil = null;
       }
       majCompte();
+      majSerie();
     });
   }, 100);
 });
