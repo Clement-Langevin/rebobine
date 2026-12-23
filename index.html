@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#104a5e">
+<title>Rebobine, le jeu des cinéphiles</title>
+<link href="https://fonts.googleapis.com/css2?family=Saira+Extra+Condensed:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bleu:#104a5e;--fonce:#0b3a4a;--or:#e3c481;--creme:#f4e6c1}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+body{background-color:var(--bleu);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .14 0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23g)'/%3E%3C/svg%3E");color:var(--creme);font:500 17px 'Saira Extra Condensed','Arial Narrow',sans-serif;letter-spacing:.03em;padding:max(6px,env(safe-area-inset-top)) 6px max(6px,env(safe-area-inset-bottom));min-height:100vh}
+main{max-width:920px;margin:auto;min-height:calc(100vh - 12px);padding:2px 0 24px;border:16px solid transparent;border-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cpath d='M33 3H87C87 20 100 33 117 33V87C100 87 87 100 87 117H33C33 100 20 87 3 87V33C20 33 33 20 33 3Z' fill='none' stroke='%23e3c481' stroke-width='4'/%3E%3C/svg%3E") 40 stretch}
+header{text-align:center;color:var(--or);padding:0 12px}
+h1{font-weight:800;font-size:clamp(56px,19vw,128px);line-height:1;text-transform:uppercase;margin:2px 0}
+header p{font-size:19px;margin-top:4px}
+.pellicule{height:20px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='42' height='40' viewBox='0 0 42 40'%3E%3Cpath fill='%23e3c481' d='M0 0h42v10H0zM0 30h42v10H0zM0 10h5v20H0z'/%3E%3Cpath fill='%23104a5e' d='M2 2h4v4H2zM9 2h4v4H9zM16 2h4v4h-4zM23 2h4v4h-4zM30 2h4v4h-4zM37 2h4v4h-4zM2 34h4v4H2zM9 34h4v4H9zM16 34h4v4h-4zM23 34h4v4h-4zM30 34h4v4h-4zM37 34h4v4h-4z'/%3E%3C/svg%3E") repeat-x;background-size:auto 100%;animation:defile 1.6s linear infinite}
+
+button,input{font:inherit;letter-spacing:inherit;color:var(--creme);background:var(--fonce);border:2px solid var(--or);border-radius:4px;padding:8px 12px;min-height:44px}
+button{cursor:pointer;text-transform:uppercase;font-weight:700;touch-action:manipulation}
+button:active{transform:scale(.96)}
+button:disabled{opacity:.45}
+.actif{background:var(--or);color:var(--fonce)}
+
+#burger{position:fixed;left:10px;top:max(10px,env(safe-area-inset-top));z-index:30;width:48px;height:48px;font-size:24px;padding:0;box-shadow:0 4px 12px #0007}
+#voile{position:fixed;inset:0;background:#000a;z-index:40}
+#menu{position:fixed;top:0;bottom:0;left:0;width:min(82vw,320px);z-index:50;background:var(--fonce);border-right:4px double var(--or);padding:24px 16px;overflow-y:auto;transform:translateX(-100%);visibility:hidden;transition:.3s}
+#menu.ouvert{transform:none;visibility:visible}
+#menu h3{color:var(--or);font-size:30px;text-transform:uppercase;text-align:center;margin-bottom:16px}
+#menu .bloc{display:flex;flex-direction:column;gap:12px;margin-bottom:20px}
+#menu .bloc button{width:100%}
+#jour{background:var(--or);color:var(--fonce);font-size:20px}
+#jour small{display:block;font-size:14px;font-weight:500;text-transform:none}
+#compte{font-size:14px;text-transform:none;text-align:center;margin-top:10px;opacity:.8}
+
+#haut{display:flex;justify-content:center;align-items:center;height:56px;margin-top:0}
+#classement-btn{width:48px;height:48px;padding:0;font-size:22px;box-shadow:0 4px 12px #0007;display:flex;align-items:center;justify-content:center}
+
+.barre{display:flex;gap:14px;justify-content:center;margin:22px 0}
+#mode{color:var(--or);text-align:center;text-transform:uppercase;font-size:22px;margin:18px 0}
+#chrono{width:fit-content;margin:0 auto 18px;padding:0 22px;border:3px double var(--or);color:var(--or);font-size:38px;font-weight:800;font-variant-numeric:tabular-nums}
+#chrono.urgent{color:#ff8a6b;border-color:#ff8a6b;animation:pouls 1s infinite}
+.defi{display:flex;gap:14px;justify-content:center;align-items:center;margin:20px 0}
+.affiche{width:min(34vw,160px);background:var(--or);color:var(--fonce);padding:5px 5px 8px;border-radius:6px;text-align:center;font-weight:700;line-height:1.15;box-shadow:0 10px 20px #0006;animation:apparait .6s both}
+.affiche.gagne{animation:halo 1.2s ease forwards}
+.affiche small{display:block;font-size:13px;letter-spacing:.2em;margin:4px 0 2px;border-bottom:1px solid var(--fonce)}
+img,.vide{width:100%;aspect-ratio:2/3;object-fit:cover;display:block;background:#1c5a6e;border-radius:3px}
+.fleche{font-size:26px;color:var(--or)}
+.chaine{display:flex;gap:8px;overflow-x:auto;margin:12px 0;padding:4px 2px;justify-content:safe center}
+.maillon{flex:0 0 68px;text-align:center;font-size:13px;line-height:1.1}
+.maillon img,.maillon .vide{width:50px;height:50px;aspect-ratio:1;border:2px solid var(--or);margin:0 auto 4px}
+.maillon.acteur img,.maillon.acteur .vide{border-radius:50%}
+
+h2{font-size:26px;text-transform:uppercase;color:var(--or);text-align:center;line-height:1.15;margin:24px 0 16px}
+.grille{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.carte{text-align:left;padding:4px 4px 7px;line-height:1.1;text-transform:none;font-size:15px;animation:apparait .4s both}
+.carte b,.carte span{display:block}
+.carte b{margin-top:5px}
+.carte span{font-weight:400;opacity:.75}
+.carte.but{box-shadow:0 0 0 3px var(--bleu),0 0 0 5px var(--or)}
+#saisie{max-width:480px;margin:auto}
+#champ{width:100%;font-size:22px;scroll-margin-top:8px}
+#champ::placeholder{color:var(--creme);opacity:.55}
+.secoue{animation:secoue .4s}
+#propositions button{display:flex;gap:10px;align-items:center;width:100%;text-align:left;text-transform:none;margin-top:6px;padding:5px}
+#propositions img,#propositions .vide{width:36px;flex:0 0 36px}
+#solution,#bilan{text-align:center;margin-top:14px}
+#bilan button{margin-top:8px}
+
+/* Classement & connexion */
+#panneau{position:fixed;inset:0;background:var(--fonce);z-index:60;padding:20px;overflow-y:auto}
+#panneau h2{margin-top:10px}
+#panneau table{width:100%;max-width:520px;margin:14px auto;border-collapse:collapse}
+#panneau td{padding:8px 6px;border-bottom:1px solid #e3c48144}
+#panneau td:last-child{text-align:right;color:var(--or);font-weight:800}
+#panneau .centre{display:flex;flex-direction:column;gap:10px;align-items:center;margin-top:20px}
+#panneau input{width:100%;max-width:320px;font-size:18px}
+#msgAuth{text-align:center;color:#ff8a6b;min-height:20px}
+
+@media(min-width:600px){
+ main{border-width:26px}
+ .grille{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
+}
+@keyframes apparait{from{opacity:0;transform:translateY(14px)}}
+@keyframes halo{to{box-shadow:0 0 0 3px var(--bleu),0 0 0 6px var(--or),0 0 35px var(--or)}}
+@keyframes defile{to{background-position-x:-84px}}
+@keyframes pouls{50%{transform:scale(1.08)}}
+@keyframes secoue{25%{transform:translateX(-10px)}75%{transform:translateX(10px)}}
+</style>
+</head>
+<body>
+<button id="burger" aria-label="Ouvrir le menu">☰</button>
+<div id="voile" hidden></div>
+<nav id="menu">
+  <h3>Modes de jeu</h3>
+  <div class="bloc">
+    <button id="jour">★ Le défi du jour<small id="serie"></small></button>
+  </div>
+  <div class="bloc">
+    <button class="niveau actif" data-n="facile">Facile</button>
+    <button class="niveau" data-n="moyen">Moyen</button>
+    <button class="niveau" data-n="difficile">Difficile</button>
+  </div>
+  <div class="bloc">
+    <button id="ouvrirClassement">🏆 Classement</button>
+    <button id="ouvrirCompte">👤 Mon compte</button>
+  </div>
+  <div id="compte"></div>
+</nav>
+
+<main>
+  <div id="haut">
+    <button id="classement-btn" aria-label="Classement">🏆</button>
+  </div>
+  <header>
+    <div class="pellicule"></div>
+    <h1>Rebobine</h1>
+    <div class="pellicule"></div>
+    <p>le jeu des cinéphiles</p>
+  </header>
+  <div id="mode"></div>
+  <div id="chrono" hidden></div>
+  <div class="defi" id="defi"></div>
+  <div class="barre">
+    <button id="retour">↶ Retour</button>
+    <button id="nouveau">⟳ Nouvelle partie</button>
+  </div>
+  <div class="chaine" id="chaine"></div>
+  <h2 id="titre">Chargement...</h2>
+  <div id="saisie" hidden>
+    <input id="champ" placeholder="Tape un film ou une série..." autocomplete="off" enterkeyhint="go">
+    <div id="propositions"></div>
+  </div>
+  <div class="grille" id="grille"></div>
+  <div id="bilan"></div>
+  <div id="solution"></div>
+</main>
+
+<!-- Panneau Classement / Compte -->
+<section id="panneau" hidden>
+  <h2 id="panneauTitre">Classement</h2>
+  <div id="panneauCorps"></div>
+  <div class="centre"><button id="fermerPanneau">✕ Fermer</button></div>
+</section>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged }
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs }
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+/* ===== CONFIG FIREBASE ===== */
+const firebaseConfig = {
+  apiKey: "AIzaSyCgDpK_-GCSshY655pbMnjrpA91kwUKbmc",
+  authDomain: "rebobine-ee965.firebaseapp.com",
+  projectId: "rebobine-ee965",
+  storageBucket: "rebobine-ee965.firebasestorage.app",
+  messagingSenderId: "499154439227",
+  appId: "1:499154439227:web:5762a75869671323fde01e",
+  measurementId: "G-NJTWFE9B8F"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const googleProvider = new GoogleAuthProvider();
+window.utilisateur = null;
+window.fb = { auth, db, googleProvider, signInWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs };
+</script>
+
+<script>
+const CLE = "e32cd489d269f3ecd619cbcabf155e88";
+const API = "https://api.themoviedb.org/3/";
+const IMG = "https://image.tmdb.org/t/p/w185";
+const PAGES = { facile: [1, 4], moyen: [1, 7], difficile: [1, 5], jour: [1, 6] };
+const EXCLUS = [99, 10763, 10764, 10767];
+const POINTS = { facile: 10, moyen: 25, difficile: 40 };
+const dejaTires = new Set();
+let niveau = "facile", depart, arrivee, chemin = [], filmsActeur = [];
+let occupe = false, fini = false, pause = false, temps = 120, recherche = 0, dateDefi = "", attente;
+
+function $(id) { return document.getElementById(id); }
+
+function creer(balise, classe, texte) {
+  const e = document.createElement(balise);
+  if (classe) e.className = classe;
+  if (texte) e.textContent = texte;
+  return e;
+}
+
+function image(p) {
+  if (!p) return creer("div", "vide");
+  const i = creer("img");
+  i.src = IMG + p;
+  i.alt = "";
+  return i;
+}
+
+function enFilm(f) {
+  return { type: "film", id: f.id, nom: f.title, img: f.poster_path, info: (f.release_date || "").slice(0, 4) };
+}
+
+function enActeur(a) {
+  return { type: "acteur", id: a.id, nom: a.name, img: a.profile_path, info: a.character };
+}
+
+async function api(route, params) {
+  const r = await fetch(API + route + "?api_key=" + CLE + "&language=fr-FR" + (params || ""));
+  if (!r.ok) throw new Error("TMDB " + r.status);
+  return r.json();
+}
+
+/* Séries : identifiant préfixé par "s" */
+function enSerie(s) {
+  return Object.assign({}, s, {
+    id: "s" + s.id,
+    title: s.name + " (série)",
+    release_date: s.first_air_date,
+    genre_ids: s.genre_ids || []
+  });
+}
+
+function serieValable(s) {
+  return !(s.genre_ids || []).some(function (g) { return EXCLUS.includes(g); });
+}
+
+async function distributionDe(id) {
+  if (String(id).startsWith("s")) {
+    const d = await api("tv/" + String(id).slice(1) + "/aggregate_credits");
+    return d.cast.map(function (a) {
+      return Object.assign({}, a, { character: a.roles && a.roles[0] ? a.roles[0].character : "" });
+    });
+  }
+  return (await api("movie/" + id + "/credits")).cast;
+}
+
+async function filmographie(id) {
+  const d = await api("person/" + id + "/combined_credits");
+  const liste = new Map();
+  d.cast.forEach(function (f) {
+    if (f.media_type === "movie") liste.set(f.id, f);
+    else if (f.media_type === "tv" && serieValable(f)) liste.set("s" + f.id, enSerie(f));
+  });
+  return [...liste.values()];
+}
+
+async function faire(action) {
+  if (occupe) return;
+  occupe = true;
+  document.querySelectorAll(".bloc button, .barre button").forEach(function (b) { b.disabled = true; });
+  $("titre").textContent = "Chargement...";
+  try {
+    await action();
+  } catch (e) {
+    $("titre").textContent = "Erreur : " + e.message;
+  }
+  document.querySelectorAll(".bloc button, .barre button").forEach(function (b) { b.disabled = false; });
+  occupe = false;
+}
+
+/* Dates et mémoire locale */
+function cleDate(decalage) {
+  const d = new Date();
+  d.setDate(d.getDate() + (decalage || 0));
+  return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+}
+
+function lire() {
+  try { return JSON.parse(localStorage.getItem("rebobine")) || {}; } catch (e) { return {}; }
+}
+
+function ecrire(m) {
+  try { localStorage.setItem("rebobine", JSON.stringify(m)); } catch (e) {}
+}
+
+function hasardFixe(texte) {
+  let g = 0;
+  for (const c of texte) g = (g * 31 + c.charCodeAt(0)) % 2147483647;
+  return function () {
+    g = (g * 48271 + 1) % 2147483647;
+    return g / 2147483647;
+  };
+}
+
+function majSerie() {
+  const m = lire();
+  const serie = m.dernier === cleDate() || m.dernier === cleDate(-1) ? m.serie : 0;
+  const texte = m.faitAujourdhui === cleDate() ? "Défi du jour terminé ✓ " : "Un nouveau défi chaque jour ";
+  $("serie").textContent = texte + "· série : " + serie + " 🔥 · record : " + (m.record || 0);
+  $("jour").disabled = m.faitAujourdhui === cleDate();
+}
+
+/* Tirage */
+async function filmHasard(alea) {
+  const [debut, fin] = PAGES[niveau];
+  const page = debut + Math.floor(alea() * (fin - debut + 1));
+  const d = await api("discover/movie", "&sort_by=vote_count.desc&without_genres=16,99&without_companies=420&page=" + page);
+  let choix = d.results;
+  if (niveau !== "jour") {
+    const neufs = choix.filter(function (f) { return !dejaTires.has(f.id); });
+    if (neufs.length) choix = neufs;
+  }
+  return choix[Math.floor(alea() * choix.length)];
+}
+
+function annee(f) { return Number((f.release_date || "0").slice(0, 4)); }
+
+async function tirage() {
+  const alea = niveau === "jour" ? hasardFixe(dateDefi) : Math.random;
+  let paire;
+  for (let essai = 0; essai < 12; essai++) {
+    const a = await filmHasard(alea);
+    const b = await filmHasard(alea);
+    if (a.id === b.id) continue;
+    paire = [a, b];
+    if (niveau === "facile") break;
+    const A = await casting(a);
+    const B = await casting(b);
+    if (!A.some(function (x) { return B.some(function (y) { return x.id === y.id; }); })) break;
+  }
+  if (!paire) throw new Error("tirage impossible, relance une partie");
+  paire.forEach(function (f) { dejaTires.add(f.id); });
+  return paire;
+}
+
+function viderSaisie() {
+  clearTimeout(attente);
+  recherche++;
+  $("champ").value = "";
+  $("propositions").replaceChildren();
+}
+
+function afficheDefi(f, legende) {
+  const c = creer("div", "affiche");
+  c.append(image(f.poster_path), creer("small", "", legende), f.title);
+  return c;
+}
+
+function nouvellePartie() {
+  faire(async function () {
+    fini = true;
+    pause = false;
+    chemin = [];
+    depart = null;
+    arrivee = null;
+    dateDefi = cleDate();
+    viderSaisie();
+    $("saisie").hidden = true;
+    ["defi", "chaine", "grille", "bilan", "solution"].forEach(function (id) { $(id).replaceChildren(); });
+    $("chrono").hidden = true;
+    $("mode").textContent = niveau === "jour" ? "★ Défi du jour" : "Mode " + niveau;
+    document.querySelectorAll(".niveau").forEach(function (b) { b.classList.toggle("actif", b.dataset.n === niveau); });
+    majSerie();
+    [depart, arrivee] = await tirage();
+    chemin = [enFilm(depart)];
+    $("defi").append(afficheDefi(depart, "DÉPART"), creer("div", "fleche", "➜"), afficheDefi(arrivee, "ARRIVÉE"));
+    await afficher();
+    temps = 120;
+    fini = false;
+    $("chrono").hidden = niveau !== "difficile";
+    majChrono();
+  });
+}
+
+function maillon(e) {
+  const m = creer("div", "maillon " + e.type);
+  m.append(image(e.img), e.nom);
+  return m;
+}
+
+function carte(e, i) {
+  const c = creer("button", "carte");
+  if (e.type === "film" && e.id === arrivee.id) c.classList.add("but");
+  c.style.animationDelay = i * 30 + "ms";
+  c.append(image(e.img), creer("b", "", e.nom), creer("span", "", e.info));
+  c.onclick = function () { avancer(e); };
+  return c;
+}
+
+function avancer(e) {
+  faire(async function () {
+    chemin.push(e);
+    await afficher();
+  });
+}
+
+async function afficher() {
+  const ici = chemin[chemin.length - 1];
+  let liste = [];
+  viderSaisie();
+  $("saisie").hidden = true;
+  $("grille").replaceChildren();
+  $("chaine").replaceChildren(...chemin.map(maillon));
+  $("chaine").scrollLeft = $("chaine").scrollWidth;
+
+  if (ici.type === "film" && ici.id === arrivee.id) {
+    victoire((chemin.length - 1) / 2);
+    return;
+  }
+
+  if (ici.type === "film") {
+    liste = (await distributionDe(ici.id)).slice(0, 18).map(enActeur);
+    $("titre").textContent = "Choisis un acteur";
+  } else {
+    const tous = await filmographie(ici.id);
+    const vus = chemin.map(function (e) { return e.type === "film" ? e.id : null; });
+    filmsActeur = tous.filter(function (f) { return !vus.includes(f.id); });
+    if (niveau !== "facile") {
+      $("titre").textContent = "Cite un film ou une série avec " + ici.nom;
+      $("saisie").hidden = false;
+      return;
+    }
+    liste = filmsActeur
+      .filter(function (f) { return f.id === arrivee.id || (f.vote_count > 100 && !f.genre_ids.includes(99)); })
+      .sort(function (a, b) { return b.vote_count - a.vote_count; })
+      .map(enFilm);
+    $("titre").textContent = "Choisis un film ou une série";
+  }
+  $("grille").replaceChildren(...liste.map(carte));
+}
+
+function victoire(liens) {
+  fini = true;
+  $("titre").textContent = "Gagné en " + liens + " lien(s) !";
+  $("defi").lastElementChild.classList.add("gagne");
+
+  if (niveau === "jour") {
+    const m = lire();
+    if (m.dernier !== dateDefi) {
+      const hier = dateDefi === cleDate() ? cleDate(-1) : cleDate(-2);
+      m.serie = m.dernier === hier ? m.serie + 1 : 1;
+      m.record = Math.max(m.serie, m.record || 0);
+      m.dernier = dateDefi;
+    }
+    m.faitAujourdhui = cleDate();
+    ecrire(m);
+    majSerie();
+  }
+
+  enregistrerScore(liens);
+
+  const texte = "🎞️ Rebobine " + (niveau === "jour" ? "du " + dateDefi.split("-").reverse().join("/") : "(" + niveau + ")") +
+    "\n" + depart.title + " ➜ " + arrivee.title + "\n" + liens + " lien(s)";
+  const b = creer("button", "", "Partager mon score");
+  b.onclick = async function () {
+    try {
+      if (navigator.share) await navigator.share({ text: texte });
+      else {
+        await navigator.clipboard.writeText(texte);
+        b.textContent = "Score copié ✓";
+      }
+    } catch (e) {}
+  };
+  $("bilan").replaceChildren(b);
+  plusCourt(liens);
+}
+
+/* Points : base selon difficulté, bonus si défi du jour, malus selon le nombre de liens */
+function calculerPoints(liens) {
+  let p = POINTS[niveau] || POINTS.facile;
+  if (niveau === "jour") p += 20;
+  p -= (liens - 1) * 2;
+  return Math.max(1, Math.round(p));
+}
+
+async function enregistrerScore(liens) {
+  const pts = calculerPoints(liens);
+  const u = window.utilisateur;
+  if (!u) {
+    $("solution").textContent = "Connecte-toi pour gagner " + pts + " point(s) au classement 🏆";
+    return;
+  }
+  try {
+    const f = window.fb;
+    const ref = f.doc(f.db, "joueurs", u.uid);
+    const snap = await f.getDoc(ref);
+    const actuel = snap.exists() ? snap.data() : {};
+    const dernierJour = actuel.dernierDefi || "";
+    const ajoutJour = niveau === "jour" && dernierJour !== dateDefi;
+    await f.setDoc(ref, {
+      pseudo: u.displayName || u.email || "Joueur",
+      points: (actuel.points || 0) + pts,
+      victoires: (actuel.victoires || 0) + 1,
+      dernierDefi: ajoutJour ? dateDefi : dernierJour
+    }, { merge: true });
+    $("solution").textContent = "+" + pts + " points au classement 🏆";
+  } catch (e) {
+    $("solution").textContent = "Score non enregistré : " + e.message;
+  }
+}
+
+function proposer(f) {
+  if (fini || occupe) return;
+  $("champ").blur();
+  if (filmsActeur.some(function (x) { return x.id === f.id; })) {
+    avancer(enFilm(f));
+    return;
+  }
+  viderSaisie();
+  $("titre").textContent = "Raté (ou déjà utilisé), essaie encore";
+  $("champ").classList.remove("secoue");
+  void $("champ").offsetWidth;
+  $("champ").classList.add("secoue");
+  if (niveau === "difficile") {
+    temps = Math.max(0, temps - 10);
+    majChrono();
+  }
+}
+
+$("champ").onfocus = function () {
+  setTimeout(function () { $("champ").scrollIntoView({ behavior: "smooth" }); }, 300);
+};
+
+$("champ").oninput = function () {
+  clearTimeout(attente);
+  const numero = ++recherche;
+  const q = $("champ").value.trim();
+  if (q.length < 2) {
+    $("propositions").replaceChildren();
+    return;
+  }
+  attente = setTimeout(async function () {
+    try {
+      const d = await api("search/multi", "&query=" + encodeURIComponent(q));
+      if (numero !== recherche) return;
+      const resultats = d.results
+        .filter(function (f) { return f.media_type === "movie" || (f.media_type === "tv" && serieValable(f)); })
+        .map(function (f) { return f.media_type === "tv" ? enSerie(f) : f; });
+      $("propositions").replaceChildren(...resultats.slice(0, 5).map(function (f) {
+        const b = creer("button");
+        b.append(image(f.poster_path), f.title + " (" + annee(f) + ")");
+        b.onclick = function () { proposer(f); };
+        return b;
+      }));
+    } catch (e) {
+      $("titre").textContent = "Erreur : " + e.message;
+    }
+  }, 300);
+};
+
+$("champ").onkeydown = function (e) {
+  const premier = $("propositions").firstElementChild;
+  if (e.key === "Enter" && premier) premier.click();
+};
+
+function majChrono() {
+  $("chrono").textContent = Math.floor(temps / 60) + ":" + String(temps % 60).padStart(2, "0");
+  $("chrono").classList.toggle("urgent", temps <= 20);
+}
+
+setInterval(function () {
+  if (niveau !== "difficile" || fini || occupe || pause) return;
+  temps = Math.max(0, temps - 1);
+  majChrono();
+  if (temps === 0) {
+    fini = true;
+    viderSaisie();
+    $("saisie").hidden = true;
+    $("grille").replaceChildren();
+    $("titre").textContent = "Temps écoulé !";
+  }
+}, 1000);
+
+const castings = new Map();
+async function casting(film) {
+  if (!castings.has(film.id)) {
+    castings.set(film.id, (await distributionDe(film.id)).slice(0, 12).map(enActeur));
+  }
+  return castings.get(film.id);
+}
+
+async function parLots(liste, action) {
+  for (let i = 0; i < liste.length; i += 8) {
+    await Promise.all(liste.slice(i, i + 8).map(action));
+  }
+}
+
+async function chercher(dep, arr) {
+  async function voisins(film) {
+    const films = new Map();
+    await parLots(await casting(film), async function (a) {
+      (await filmographie(a.id)).forEach(function (f) {
+        if (f.id === dep.id || f.id === arr.id || f.vote_count <= 100 || f.genre_ids.includes(99)) return;
+        films.set(f.id, { film: enFilm(f), acteur: a, votes: f.vote_count });
+      });
+    });
+    return films;
+  }
+
+  const communs = await casting(arr);
+  const direct = (await casting(dep)).find(function (a) {
+    return communs.some(function (b) { return a.id === b.id; });
+  });
+  if (direct) return [dep, direct, arr];
+
+  const G = await voisins(dep);
+  const D = await voisins(arr);
+  for (const [id, g] of G) {
+    if (D.has(id)) return [dep, g.acteur, g.film, D.get(id).acteur, arr];
+  }
+
+  function meilleurs(films) {
+    return [...films.values()].sort(function (a, b) { return b.votes - a.votes; }).slice(0, 40);
+  }
+  const vus = new Map();
+  await parLots(meilleurs(G), async function (g) {
+    (await casting(g.film)).forEach(function (a) { vus.set(a.id, g); });
+  });
+  let solution = null;
+  await parLots(meilleurs(D), async function (d) {
+    (await casting(d.film)).forEach(function (a) {
+      const g = vus.get(a.id);
+      if (!solution && g) solution = [dep, g.acteur, g.film, a, d.film, d.acteur, arr];
+    });
+  });
+  return solution;
+}
+
+async function plusCourt(mesLiens) {
+  if (mesLiens <= 1) return;
+  const d = depart, a = arrivee;
+  const zone = $("solution");
+  zone.textContent = "Recherche d'un chemin plus court...";
+  try {
+    const sol = await chercher(enFilm(d), enFilm(a));
+    if (d !== depart || a !== arrivee) return;
+    if (!sol || (sol.length - 1) / 2 >= mesLiens) {
+      zone.textContent = "Bien joué : je n'ai pas trouvé plus court.";
+      return;
+    }
+    const ligne = creer("div", "chaine");
+    ligne.append(...sol.map(maillon));
+    zone.replaceChildren("Il y avait plus court, en " + (sol.length - 1) / 2 + " lien(s) :", ligne);
+  } catch (e) {
+    if (d === depart && a === arrivee) zone.textContent = "Recherche impossible : " + e.message;
+  }
+}
+
+/* ===== Menu ===== */
+function ouvrirMenu(oui) {
+  $("menu").classList.toggle("ouvert", oui);
+  $("voile").hidden = !oui;
+}
+$("burger").onclick = function () { ouvrirMenu(true); };
+$("voile").onclick = function () { ouvrirMenu(false); };
+
+document.querySelectorAll(".niveau").forEach(function (b) {
+  b.onclick = function () {
+    if (occupe) return;
+    ouvrirMenu(false);
+    niveau = b.dataset.n;
+    nouvellePartie();
+  };
+});
+
+$("jour").onclick = function () {
+  if (occupe) return;
+  if (lire().faitAujourdhui === cleDate()) {
+    $("titre").textContent = "Tu as déjà fait le défi du jour, reviens demain !";
+    ouvrirMenu(false);
+    return;
+  }
+  ouvrirMenu(false);
+  niveau = "jour";
+  nouvellePartie();
+};
+
+$("retour").onclick = function () {
+  if (fini || chemin.length < 2) return;
+  faire(async function () {
+    chemin.pop();
+    await afficher();
+  });
+};
+
+$("nouveau").onclick = function () {
+  if (niveau === "jour") niveau = "moyen";
+  nouvellePartie();
+};
+
+/* ===== Classement & compte ===== */
+function ouvrirPanneau(titre, html) {
+  $("panneauTitre").textContent = titre;
+  $("panneauCorps").replaceChildren(...html);
+  $("panneau").hidden = false;
+  ouvrirMenu(false);
+}
+$("fermerPanneau").onclick = function () { $("panneau").hidden = true; };
+
+async function afficherClassement() {
+  const f = window.fb;
+  const snap = await f.getDocs(f.query(f.collection(f.db, "joueurs"), f.orderBy("points", "desc"), f.limit(50)));
+  if (!snap.size) return [creer("p", "", "Pas encore de joueur classé.")];
+  const table = creer("table");
+  let rang = 1;
+  snap.forEach(function (d) {
+    const j = d.data();
+    const tr = creer("tr");
+    tr.append(creer("td", "", rang + ". " + (j.pseudo || "Joueur")), creer("td", "", j.points + " pts"));
+    table.append(tr);
+    rang++;
+  });
+  return [table];
+}
+
+$("ouvrirClassement").onclick = async function () {
+  const contenu = await afficherClassement().catch(function (e) { return [creer("p", "", "Erreur : " + e.message)]; });
+  ouvrirPanneau("🏆 Classement", contenu);
+};
+$("classement-btn").onclick = $("ouvrirClassement").onclick;
+
+function formulaireCompte() {
+  const msg = creer("div");
+  msg.id = "msgAuth";
+  const zone = creer("div", "centre");
+  const email = creer("input"); email.type = "email"; email.placeholder = "Adresse e-mail";
+  const mdp = creer("input"); mdp.type = "password"; mdp.placeholder = "Mot de passe (6 caractères min.)";
+  const creerCompte = creer("button", "", "Créer un compte");
+  const connexion = creer("button", "", "Se connecter");
+  const google = creer("button", "", "Continuer avec Google");
+  const f = window.fb;
+  const gerer = async function (action) {
+    msg.textContent = "";
+    try { await action(); $("panneau").hidden = true; }
+    catch (e) { msg.textContent = e.message; }
+  };
+  creerCompte.onclick = function () { gerer(() => f.createUserWithEmailAndPassword(f.auth, email.value, mdp.value)); };
+  connexion.onclick = function () { gerer(() => f.signInWithEmailAndPassword(f.auth, email.value, mdp.value)); };
+  google.onclick = function () { gerer(() => f.signInWithPopup(f.auth, f.googleProvider)); };
+  zone.append(google, email, mdp, connexion, creerCompte, msg);
+  return [zone];
+}
+
+function afficherCompte() {
+  if (window.utilisateur) {
+    const u = window.utilisateur;
+    const zone = creer("div", "centre");
+    zone.append(creer("p", "", "Connecté : " + (u.displayName || u.email)));
+    const sortir = creer("button", "", "Se déconnecter");
+    sortir.onclick = async function () { await window.fb.signOut(window.fb.auth); $("panneau").hidden = true; };
+    zone.append(sortir);
+    ouvrirPanneau("👤 Mon compte", [zone]);
+  } else {
+    ouvrirPanneau("👤 Mon compte", formulaireCompte());
+  }
+}
+$("ouvrirCompte").onclick = afficherCompte;
+
+function majCompte() {
+  const u = window.utilisateur;
+  $("compte").textContent = u ? "Connecté : " + (u.displayName || u.email) : "Non connecté";
+}
+
+window.addEventListener("load", function () {
+  const attendre = setInterval(function () {
+    if (!window.fb) return;
+    clearInterval(attendre);
+    window.fb.onAuthStateChanged(window.fb.auth, function (u) {
+      window.utilisateur = u;
+      majCompte();
+    });
+  }, 100);
+});
+
+majSerie();
+nouvellePartie();
+</script>
+</body>
+</html>
