@@ -148,7 +148,7 @@ h2{font-size:26px;text-transform:uppercase;color:var(--or);text-align:center;lin
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs }
+import { getFirestore, doc, getDoc, setDoc, collection, query, where, orderBy, limit, getDocs }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== CONFIG FIREBASE ===== */
@@ -167,7 +167,8 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const googleProvider = new GoogleAuthProvider();
 window.utilisateur = null;
-window.fb = { auth, db, googleProvider, signInWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs };
+window.pseudo = null;
+window.fb = { auth, db, googleProvider, signInWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, doc, getDoc, setDoc, collection, query, where, orderBy, limit, getDocs };
 </script>
 
 <script>
@@ -472,6 +473,10 @@ async function enregistrerScore(liens) {
     $("solution").textContent = "Connecte-toi pour gagner " + pts + " point(s) au classement 🏆";
     return;
   }
+  if (!window.pseudo) {
+    $("solution").textContent = "Choisis un pseudo pour enregistrer tes points 🏆";
+    return;
+  }
   try {
     const f = window.fb;
     const ref = f.doc(f.db, "joueurs", u.uid);
@@ -480,7 +485,7 @@ async function enregistrerScore(liens) {
     const dernierJour = actuel.dernierDefi || "";
     const ajoutJour = niveau === "jour" && dernierJour !== dateDefi;
     await f.setDoc(ref, {
-      pseudo: u.displayName || u.email || "Joueur",
+      pseudo: window.pseudo,
       points: (actuel.points || 0) + pts,
       victoires: (actuel.victoires || 0) + 1,
       dernierDefi: ajoutJour ? dateDefi : dernierJour
@@ -733,11 +738,54 @@ function formulaireCompte() {
   return [zone];
 }
 
+/* Pseudo unique : une seule fois par compte, stocké dans "pseudos" (identifiant = pseudo en minuscules) */
+async function pseudoDuCompte(uid) {
+  const f = window.fb;
+  const snap = await f.getDocs(f.query(f.collection(f.db, "pseudos"), f.where("uid", "==", uid)));
+  return snap.empty ? null : snap.docs[0].data().pseudo;
+}
+
+function demanderPseudo(u) {
+  return new Promise(function (resolve) {
+    const zone = creer("div", "centre");
+    const input = creer("input");
+    input.placeholder = "Ton pseudo (3 à 20 caractères)";
+    input.maxLength = 20;
+    const msg = creer("div");
+    msg.id = "msgAuth";
+    const ok = creer("button", "", "Valider");
+    ok.onclick = async function () {
+      const p = input.value.trim();
+      msg.textContent = "";
+      if (!/^[A-Za-z0-9_\-éèàçêôî ]{3,20}$/.test(p)) {
+        msg.textContent = "3 à 20 caractères (lettres, chiffres, _ ou -).";
+        return;
+      }
+      try {
+        const f = window.fb;
+        const ref = f.doc(f.db, "pseudos", p.toLowerCase());
+        const existant = await f.getDoc(ref);
+        if (existant.exists()) {
+          msg.textContent = "Ce pseudo est déjà pris.";
+          return;
+        }
+        await f.setDoc(ref, { pseudo: p, uid: u.uid });
+        $("panneau").hidden = true;
+        resolve(p);
+      } catch (e) {
+        msg.textContent = e.message;
+      }
+    };
+    zone.append(input, ok, msg);
+    ouvrirPanneau("🎬 Ton pseudo", [creer("p", "", "Choisis le pseudo affiché dans le classement :"), zone]);
+  });
+}
+
 function afficherCompte() {
   if (window.utilisateur) {
     const u = window.utilisateur;
     const zone = creer("div", "centre");
-    zone.append(creer("p", "", "Connecté : " + (u.displayName || u.email)));
+    zone.append(creer("p", "", "Connecté : " + (window.pseudo || "…")));
     const sortir = creer("button", "", "Se déconnecter");
     sortir.onclick = async function () { await window.fb.signOut(window.fb.auth); $("panneau").hidden = true; };
     zone.append(sortir);
@@ -750,15 +798,22 @@ $("ouvrirCompte").onclick = afficherCompte;
 
 function majCompte() {
   const u = window.utilisateur;
-  $("compte").textContent = u ? "Connecté : " + (u.displayName || u.email) : "Non connecté";
+  $("compte").textContent = u ? "Connecté : " + (window.pseudo || "…") : "Non connecté";
 }
 
 window.addEventListener("load", function () {
   const attendre = setInterval(function () {
     if (!window.fb) return;
     clearInterval(attendre);
-    window.fb.onAuthStateChanged(window.fb.auth, function (u) {
+    window.fb.onAuthStateChanged(window.fb.auth, async function (u) {
       window.utilisateur = u;
+      if (u) {
+        let p = await pseudoDuCompte(u.uid).catch(function () { return null; });
+        if (!p) p = await demanderPseudo(u);
+        window.pseudo = p;
+      } else {
+        window.pseudo = null;
+      }
       majCompte();
     });
   }, 100);
