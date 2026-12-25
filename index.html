@@ -38,6 +38,13 @@ button:disabled{opacity:.45}
 #classement-btn{width:48px;height:48px;padding:0;font-size:22px;box-shadow:0 4px 12px #0007;display:flex;align-items:center;justify-content:center;position:relative;z-index:1}
 #duelStatus{text-align:center;color:var(--or);margin:8px 0;font-size:19px}
 #duelActions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:10px}
+#salon{width:min(94%,560px);margin:14px auto;padding:18px;border:2px solid var(--or);border-radius:8px;background:#0b3a4a;box-shadow:0 12px 32px #0005;text-align:center}
+#salon h2{margin:4px 0 8px}
+#codeSalon{font-size:clamp(32px,9vw,52px);letter-spacing:.18em;color:var(--or);font-weight:800}
+#joueursSalon{list-style:none;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:12px 0}
+#joueursSalon li{padding:8px 14px;border:1px solid #e3c48188;border-radius:99px;background:#104a5e}
+#etatSalon{min-height:24px;margin:10px;color:var(--or)}
+#msgAuth{white-space:pre-wrap}
 
 .barre{display:flex;gap:14px;justify-content:center;margin:22px 0}
 #mode{color:var(--or);text-align:center;text-transform:uppercase;font-size:22px;margin:18px 0}
@@ -689,6 +696,22 @@ async function abandonnerDuel() {
   niveau="facile"; nouvellePartie();
 }
 function actionsDuel() {
+  const wrap=$("duelActions");
+  if(partieDuel && partieDuel.status==="waiting") {
+    const host=roleDuel==="host", guest=roleDuel==="guest";
+    const salon=creer("section"); salon.id="salon";
+    salon.append(creer("h2","","Salon d’attente"),creer("p","","Partage ce code à ton adversaire"));
+    const code=creer("div"); code.id="codeSalon"; code.textContent=codeDuel||"------"; salon.append(code);
+    const copy=creer("button","","Copier le code"); copy.onclick=async function(){try{await navigator.clipboard.writeText(codeDuel);copy.textContent="Code copié ✓";}catch(e){copy.textContent="Copie indisponible — sélectionne le code";}};
+    salon.append(copy,creer("h2","","Joueurs"));
+    const list=creer("ul");list.id="joueursSalon";
+    [partieDuel.host,partieDuel.guest].filter(Boolean).forEach(function(player){list.append(creer("li","",player.pseudo+(player.uid===partieDuel.hostUid?" · hôte":"")));});
+    salon.append(list);
+    const status=creer("p");status.id="etatSalon";status.textContent=partieDuel.guestUid?"Deux joueurs connectés. L’hôte peut lancer la partie.":"En attente d’un second joueur…";salon.append(status);
+    if(host){const launch=creer("button","","Lancer la partie");launch.disabled=!partieDuel.guestUid;launch.onclick=lancerDuel;salon.append(launch);}
+    const leave=creer("button","","Quitter le salon");leave.onclick=guest?quitterSalon:abandonnerDuel;salon.append(leave);
+    wrap.replaceChildren(salon);return;
+  }
   const back=creer("button","","↶ Retour (sans rembourser de coup)");
   const me=partieDuel && partieDuel[roleDuel];
   back.disabled=!me || !me.path || me.path.length<=1 || syncDuel;
@@ -701,7 +724,19 @@ function actionsDuel() {
     finally{syncDuel=false;}
   };
   const b=creer("button","","Quitter le duel"); b.onclick=abandonnerDuel;
-  $("duelActions").replaceChildren(back,b);
+  wrap.replaceChildren(back,b);
+}
+async function lancerDuel(){
+  if(roleDuel!=="host"||!codeDuel)return;
+  try{await window.fb.runTransaction(window.fb.db,async function(tx){const ref=duelRef(codeDuel),snap=await tx.get(ref);if(!snap.exists())throw new Error("Salon introuvable.");const g=snap.data();if(g.hostUid!==window.utilisateur.uid||g.status!=="waiting"||!g.guestUid)throw new Error("Deux joueurs sont nécessaires pour lancer.");tx.update(ref,{status:"playing"});});}
+  catch(e){$("titre").textContent="Impossible de lancer la partie : "+e.message;}
+}
+async function quitterSalon(){
+  if(roleDuel!=="guest"||!codeDuel)return;
+  try{await window.fb.runTransaction(window.fb.db,async function(tx){const ref=duelRef(codeDuel),snap=await tx.get(ref);if(!snap.exists())throw new Error("Salon introuvable.");const g=snap.data();if(g.status!=="waiting"||g.guestUid!==window.utilisateur.uid)throw new Error("Le salon a déjà démarré.");tx.update(ref,{guestUid:"",guest:null});});}
+  catch(e){$("titre").textContent="Impossible de quitter le salon : "+e.message;return;}
+  if(stopDuel){stopDuel();stopDuel=null;}partieDuel=null;codeDuel=null;roleDuel=null;try{localStorage.removeItem(CLE_DUEL);}catch(e){}
+  cacherSoloPourDuel(false);$("duelStatus").hidden=true;$("duelActions").hidden=true;$("panneau").hidden=true;niveau="facile";nouvellePartie();
 }
 function nomOpposant() { return partieDuel && partieDuel[roleDuel==="host"?"guest":"host"] ? partieDuel[roleDuel==="host"?"guest":"host"].pseudo : "Adversaire"; }
 function renduDuel() {
@@ -715,8 +750,8 @@ function renduDuel() {
   }
   if(partieDuel.status==="waiting") {
     $("mode").textContent="Duel 1v1 · invitation";
-    $("duelStatus").textContent="Code à partager : "+codeDuel+" · En attente d’un adversaire…";
-    ["defi","chaine","grille","bilan","solution"].forEach(function(id){$(id).replaceChildren();}); $("saisie").hidden=true; $("chrono").hidden=true; $("titre").textContent="La partie commence dès que ton adversaire rejoint."; return;
+    $("duelStatus").textContent="Le salon reste ouvert jusqu’au lancement par l’hôte.";
+    ["defi","chaine","grille","bilan","solution"].forEach(function(id){$(id).replaceChildren();}); $("saisie").hidden=true; $("chrono").hidden=true; $("titre").textContent="Invitez un joueur puis lancez la partie quand vous êtes prêts."; return;
   }
   if(moi.done || moi.roundIndex>=5) {
     renduFinDuel(); return;
@@ -803,31 +838,55 @@ async function exigerCompteDuel() {
   if(!window.pseudo){throw new Error("Un pseudo unique est nécessaire.");}
   return {uid:window.utilisateur.uid,pseudo:window.pseudo};
 }
+const PAIRES_SECOURS=[
+  [{id:550,title:"Fight Club",poster_path:"/t1i10ptOivG4hV7erkX3tmKpiqm.jpg",release_date:"1999-10-15"},{id:807,title:"Seven",poster_path:"/to6jUaLJonMuKW2YovtWfQKtLYP.jpg",release_date:"1995-09-22"}],
+  [{id:680,title:"Pulp Fiction",poster_path:"/4TBdF7nFw2aKNM0gPOlDNq3v3se.jpg",release_date:"1994-09-10"},{id:24,title:"Kill Bill : Volume 1",poster_path:"/mt4e0L5prfCzHhpxmxt5pvfHI0p.jpg",release_date:"2003-10-10"}],
+  [{id:769,title:"Les Affranchis",poster_path:"/v4c6WMVqUlSJHMyjHNj72iTFGhm.jpg",release_date:"1990-09-12"},{id:524,title:"Casino",poster_path:"/4a0I37pYcdFY6HeutalHQTGs0sl.jpg",release_date:"1995-11-22"}],
+  [{id:27205,title:"Inception",poster_path:"/aej3LRUga5rhgkmRP6XMFw3ejbl.jpg",release_date:"2010-07-15"},{id:155,title:"The Dark Knight : Le Chevalier noir",poster_path:"/pyNXnq8QBWoK3b37RS6C3axwUOy.jpg",release_date:"2008-07-16"}],
+  [{id:11,title:"La Guerre des étoiles",poster_path:"/qelTNHrBSYjPvwdzsDBPVsqnNzc.jpg",release_date:"1977-05-25"},{id:1891,title:"L’Empire contre-attaque",poster_path:"/qDvctAykmNWAmi9G2GrVrwWx3pr.jpg",release_date:"1980-05-20"}]
+];
+function paireSecours(used){return PAIRES_SECOURS.find(function(p){return p.every(function(f){return !used.has(String(f.id));});})||null;}
+
 function panneauDuel() {
   const zone=creer("div","centre"),msg=creer("div");msg.id="msgAuth";
   const host=creer("button","","Créer une partie"),joinCode=creer("input"),join=creer("button","","Rejoindre avec un code");
   joinCode.placeholder="Code à 6 caractères";joinCode.maxLength=6;joinCode.autocomplete="off";
-  host.onclick=async function(){try{
-    const me=await exigerCompteDuel();msg.textContent="Préparation des 5 duels…";
-    const pairs=[];const previous=niveau;niveau="facile";
-    for(let i=0;i<5;i++){
-      let pair=null;
-      for(let attempt=0;attempt<20;attempt++){
-        const [a,b]=await tirage();const A=await casting(a),B=await casting(b);
-        if(A.some(function(x){return B.some(function(y){return x.id===y.id;});})){pair=[a,b];break;}
+  host.onclick=async function(){
+    const previous=niveau;host.disabled=true;
+    try{
+      const me=await exigerCompteDuel();msg.textContent="Préparation du tour 1 sur 5…";
+      const pairs=[],used=new Set();
+      const idsSecours=new Set(PAIRES_SECOURS.flat().map(function(f){return String(f.id);}));
+      niveau="facile";
+      for(let i=0;i<5;i++){
+        msg.textContent="Préparation du tour "+(i+1)+" sur 5…";
+        let pair=null,lastError=null;
+        for(let attempt=0;attempt<8&&!pair;attempt++){
+          try{
+            const candidate=await tirage();
+            if(!candidate.every(function(f){return f&&!used.has(String(f.id))&&!idsSecours.has(String(f.id));}))continue;
+            const A=await casting(candidate[0]),B=await casting(candidate[1]);
+            if(A.some(function(x){return B.some(function(y){return String(x.id)===String(y.id);});}))pair=candidate;
+          }catch(e){lastError=e;break;}
+        }
+        if(!pair){
+          pair=paireSecours(used);
+          if(!pair&&!lastError)lastError=new Error("TMDB n’a fourni aucune paire de films distincts.");
+          if(!pair)throw new Error("Préparation impossible : "+(lastError?lastError.message:"aucune paire distincte disponible")+". Vérifie la connexion TMDB et réessaie.");
+        }
+        pair.forEach(function(f){used.add(String(f.id));});
+        pairs.push([filmDuel(pair[0]),filmDuel(pair[1])]);
       }
-      if(!pair)throw new Error("Impossible de tirer 5 paires faciles, réessaie.");
-      pairs.push([filmDuel(pair[0]),filmDuel(pair[1])]);
-    }
-    niveau=previous;
-    let code;for(let tries=0;tries<8;tries++){code=codeAleatoire();const snap=await window.fb.getDoc(duelRef(code));if(!snap.exists())break;code=null;}
-    if(!code)throw new Error("Impossible de générer un code, réessaie.");
-    const data={hostUid:me.uid,guestUid:"",status:"waiting",rounds:pairs,host:entreeDuel(me.uid,me.pseudo,pairs[0][0]),guest:null,createdAt:Date.now()};
-    await window.fb.setDoc(duelRef(code),data);$("panneau").hidden=true;attendreDuel(code,"host");
-  }catch(e){msg.textContent=e.message;}};
+      let code;for(let tries=0;tries<8;tries++){code=codeAleatoire();const snap=await window.fb.getDoc(duelRef(code));if(!snap.exists())break;code=null;}
+      if(!code)throw new Error("Impossible de générer un code, réessaie.");
+      const data={hostUid:me.uid,guestUid:"",status:"waiting",rounds:pairs,host:entreeDuel(me.uid,me.pseudo,pairs[0][0]),guest:null,createdAt:Date.now()};
+      await window.fb.setDoc(duelRef(code),data);$("panneau").hidden=true;attendreDuel(code,"host");
+    }catch(e){msg.textContent="Erreur : "+(e&&e.message?e.message:String(e));}
+    finally{niveau=previous;host.disabled=false;}
+  };
   join.onclick=async function(){try{
     const me=await exigerCompteDuel(),code=joinCode.value.trim().toUpperCase();if(!/^[A-Z0-9]{6}$/.test(code))throw new Error("Le code doit contenir 6 caractères.");
-    const ref=duelRef(code);await window.fb.runTransaction(window.fb.db,async function(tx){const snap=await tx.get(ref);if(!snap.exists())throw new Error("Code inconnu.");const g=snap.data();if(g.status!=="waiting"||g.guestUid)throw new Error("Partie complète ou déjà commencée.");if(g.hostUid===me.uid)throw new Error("Tu ne peux pas rejoindre ta propre partie.");tx.update(ref,{guestUid:me.uid,guest:entreeDuel(me.uid,me.pseudo,g.rounds[0][0]),status:"playing"});});
+    const ref=duelRef(code);await window.fb.runTransaction(window.fb.db,async function(tx){const snap=await tx.get(ref);if(!snap.exists())throw new Error("Code inconnu.");const g=snap.data();if(g.status!=="waiting"||g.guestUid)throw new Error("Partie complète ou déjà commencée.");if(g.hostUid===me.uid)throw new Error("Tu ne peux pas rejoindre ta propre partie.");tx.update(ref,{guestUid:me.uid,guest:entreeDuel(me.uid,me.pseudo,g.rounds[0][0])});});
     $("panneau").hidden=true;attendreDuel(code,"guest");
   }catch(e){msg.textContent=e.message;}};
   zone.append(creer("p","","Crée un duel puis partage le code à 6 caractères, ou rejoins celui d’un ami."),host,joinCode,join,msg);
