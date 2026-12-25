@@ -674,6 +674,16 @@ async function plusCourt(mesLiens) {
 const CLE_DUEL = "rebobine-duel";
 function codeAleatoire() { return Math.random().toString(36).slice(2,8).toUpperCase().padEnd(6,"X"); }
 function filmDuel(f) { return { id:f.id, title:f.title || f.name || "Film", poster_path:f.poster_path || null, release_date:f.release_date || f.first_air_date || "" }; }
+// Firestore forbids arrays directly inside arrays. Keep the in-memory [start,end]
+// convention for game logic, but persist each round as a map instead.
+function encoderTours(tours) { return tours.map(function(pair){return {start:filmDuel(pair[0]),end:filmDuel(pair[1])};}); }
+function decoderTours(tours) {
+  return (tours||[]).map(function(round){
+    // Accept legacy in-memory/persisted shape when loading documents made by older builds.
+    return Array.isArray(round) ? [round[0],round[1]] : [round.start,round.end];
+  });
+}
+function decoderDuel(data) { const duel=Object.assign({},data); duel.rounds=decoderTours(data.rounds); return duel; }
 function entreeDuel(uid,pseudo,start) { return {uid:uid,pseudo:pseudo,roundIndex:0,path:start?[entreeCopie(enFilm(start))]:[],moves:0,totalMoves:0,results:[],done:false}; }
 function duelRef(code) { return window.fb.doc(window.fb.db,"parties",code); }
 function enregistrerCodeLocal(code) { try { localStorage.setItem(CLE_DUEL,code); } catch(e){} }
@@ -785,7 +795,7 @@ function renduDuel() {
     $("titre").textContent="Choisis un film ou une série";
   }
 }
-function entreeCopie(e){return {type:e.type,id:e.id,nom:e.nom,img:e.img,info:e.info};}
+function entreeCopie(e){return {type:String(e.type||""),id:e.id==null?"":e.id,nom:String(e.nom||""),img:e.img==null?null:e.img,info:String(e.info||"")};}
 async function sauverMonDuel(entry) {
   const ref=duelRef(codeDuel), key=roleDuel;
   await window.fb.updateDoc(ref,{[key]:entry});
@@ -830,7 +840,7 @@ function attendreDuel(code,role) {
   const ref=duelRef(code);
   stopDuel=window.fb.onSnapshot(ref,function(snap){
     if(!snap.exists()){ $("titre").textContent="Cette partie n’existe plus.";return; }
-    partieDuel=snap.data();renduDuel();
+    partieDuel=decoderDuel(snap.data());renduDuel();
   },function(e){$("titre").textContent="Duel indisponible : "+e.message;});
 }
 async function exigerCompteDuel() {
@@ -879,14 +889,14 @@ function panneauDuel() {
       }
       let code;for(let tries=0;tries<8;tries++){code=codeAleatoire();const snap=await window.fb.getDoc(duelRef(code));if(!snap.exists())break;code=null;}
       if(!code)throw new Error("Impossible de générer un code, réessaie.");
-      const data={hostUid:me.uid,guestUid:"",status:"waiting",rounds:pairs,host:entreeDuel(me.uid,me.pseudo,pairs[0][0]),guest:null,createdAt:Date.now()};
+      const data={hostUid:me.uid,guestUid:"",status:"waiting",rounds:encoderTours(pairs),host:entreeDuel(me.uid,me.pseudo,pairs[0][0]),guest:null,createdAt:Date.now()};
       await window.fb.setDoc(duelRef(code),data);$("panneau").hidden=true;attendreDuel(code,"host");
     }catch(e){msg.textContent="Erreur : "+(e&&e.message?e.message:String(e));}
     finally{niveau=previous;host.disabled=false;}
   };
   join.onclick=async function(){try{
     const me=await exigerCompteDuel(),code=joinCode.value.trim().toUpperCase();if(!/^[A-Z0-9]{6}$/.test(code))throw new Error("Le code doit contenir 6 caractères.");
-    const ref=duelRef(code);await window.fb.runTransaction(window.fb.db,async function(tx){const snap=await tx.get(ref);if(!snap.exists())throw new Error("Code inconnu.");const g=snap.data();if(g.status!=="waiting"||g.guestUid)throw new Error("Partie complète ou déjà commencée.");if(g.hostUid===me.uid)throw new Error("Tu ne peux pas rejoindre ta propre partie.");tx.update(ref,{guestUid:me.uid,guest:entreeDuel(me.uid,me.pseudo,g.rounds[0][0])});});
+    const ref=duelRef(code);await window.fb.runTransaction(window.fb.db,async function(tx){const snap=await tx.get(ref);if(!snap.exists())throw new Error("Code inconnu.");const g=snap.data();if(g.status!=="waiting"||g.guestUid)throw new Error("Partie complète ou déjà commencée.");if(g.hostUid===me.uid)throw new Error("Tu ne peux pas rejoindre ta propre partie.");tx.update(ref,{guestUid:me.uid,guest:entreeDuel(me.uid,me.pseudo,decoderTours(g.rounds)[0][0])});});
     $("panneau").hidden=true;attendreDuel(code,"guest");
   }catch(e){msg.textContent=e.message;}};
   zone.append(creer("p","","Crée un duel puis partage le code à 6 caractères, ou rejoins celui d’un ami."),host,joinCode,join,msg);
