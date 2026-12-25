@@ -199,7 +199,9 @@ let niveau = "facile", depart, arrivee, chemin = [], filmsActeur = [];
 const PENALITE_POINTS = 5, PENALITE_DUEL = 6;
 let cleRenduDuel = "", jetonRenduDuel = 0, uidDefi = "", pseudoDefi = "";
 let occupe = false, fini = false, pause = false, temps = 120, recherche = 0, dateDefi = "", attente;
-let partieDuel = null, codeDuel = null, roleDuel = null, stopDuel = null, syncDuel = false, statsJoueur = {};
+let partieDuel = null, codeDuel = null, roleDuel = null, stopDuel = null, statsJoueur = {};
+// Own board state is optimistic/local. Remote snapshots never replace it while own writes are queued.
+let pendingDuelWrites = 0, queueDuelWrites = Promise.resolve(), finishDuelPending = false;
 
 function $(id) { return document.getElementById(id); }
 
@@ -776,7 +778,7 @@ async function abandonnerDuel() {
     catch(e){$("titre").textContent="Abandon impossible : "+e.message;return;}
   }
   if(stopDuel){stopDuel();stopDuel=null;}
-  partieDuel=null;codeDuel=null;roleDuel=null;syncDuel=false;
+  partieDuel=null;codeDuel=null;roleDuel=null;pendingDuelWrites=0;queueDuelWrites=Promise.resolve();finishDuelPending=false;
   try{localStorage.removeItem(cleDuelLocale());}catch(e){}
   cacherSoloPourDuel(false); $("duelStatus").hidden=true; $("duelActions").hidden=true;
   niveau="facile"; nouvellePartie();
@@ -800,17 +802,17 @@ function actionsDuel() {
   }
   const back=creer("button","","↶ Retour (sans rembourser de coup)");
   const me=partieDuel && partieDuel[roleDuel];
-  back.disabled=!me || !me.path || me.path.length<=1 || syncDuel;
+  back.disabled=!me || !me.path || me.path.length<=1;
   back.onclick=async function(){
-    if(!partieDuel || syncDuel)return;
+    if(!partieDuel)return;
     const current=partieDuel[roleDuel]; if(!current.path || current.path.length<=1)return;
     const next=Object.assign({},current,{path:current.path.slice(0,-1)});
-    syncDuel=true; try{partieDuel[roleDuel]=next;renduDuel();await sauverMonDuel(next);}
+    partieDuel[roleDuel]=next; renduDuel();
+    try{await sauverMonDuel(next);}
     catch(e){$("titre").textContent="Retour non synchronisé : "+e.message;}
-    finally{syncDuel=false;}
   };
   const pass=creer("button","","Passer ce tour · +6 coups");
-  const meNow=partieDuel && partieDuel[roleDuel]; pass.disabled=!meNow || meNow.done || syncDuel;
+  const meNow=partieDuel && partieDuel[roleDuel]; pass.disabled=!meNow || meNow.done;
   pass.onclick=passerTourDuel;
   const b=creer("button","","Quitter le duel"); b.onclick=abandonnerDuel;
   wrap.replaceChildren(back,pass,b);
@@ -828,15 +830,43 @@ async function quitterSalon(){
   cacherSoloPourDuel(false);$("duelStatus").hidden=true;$("duelActions").hidden=true;$("panneau").hidden=true;niveau="facile";nouvellePartie();
 }
 function nomOpposant() { return partieDuel && partieDuel[roleDuel==="host"?"guest":"host"] ? partieDuel[roleDuel==="host"?"guest":"host"].pseudo : "Adversaire"; }
-function signatureJoueur(j) { return JSON.stringify(j || null); }
+function canoniqueDuel(value) {
+  if (Array.isArray(value)) return "[" + value.map(canoniqueDuel).join(",") + "]";
+  if (value && typeof value === "object") return "{" + Object.keys(value).sort().map(function(k){return JSON.stringify(k)+":"+canoniqueDuel(value[k]);}).join(",") + "}";
+  return JSON.stringify(value);
+}
+function signatureJoueur(j) { return canoniqueDuel(j || null); }
+function actualiserStatutAdversaire() {
+  if(!partieDuel || !roleDuel || !partieDuel.status) return;
+  const adv=partieDuel[roleDuel==="host"?"guest":"host"];
+  if(partieDuel.status === "waiting") {
+    $("duelStatus").textContent="Le salon reste ouvert jusqu’au lancement par l’hôte.";
+    actionsDuel(); // Lobby only; never touches the play board.
+    return;
+  }
+  if(partieDuel.status === "abandoned") {
+    $("duelStatus").textContent="Cette partie a été abandonnée par un joueur.";
+    return;
+  }
+  const turns=adv ? (adv.done ? "terminé" : Math.min((adv.roundIndex||0)+1,5)+"/5") : "en attente";
+  const moves=adv ? ((adv.totalMoves||0)+(adv.moves||0)) : 0;
+  let text=adv ? nomOpposant()+" · tour "+turns+" · "+moves+" coups" : "En attente du second joueur…";
+  const mine=partieDuel[roleDuel];
+  if(mine && (mine.done || mine.roundIndex>=5) && adv && adv.done) {
+    const own=mine.totalMoves||0;
+    text += " · " + (own<moves ? "Victoire !" : own>moves ? "Défaite" : "Égalité !");
+  }
+  if($("duelStatus").textContent!==text) $("duelStatus").textContent=text;
+}
+function signatureVuePropre(g) {
+  return g.status+"|"+canoniqueDuel(g.rounds||[])+"|"+signatureJoueur(g[roleDuel]||null);
+}
 function renduDuel() {
   if(!partieDuel || !roleDuel)return;
   cacherSoloPourDuel(true);
-  const mine=partieDuel[roleDuel], ownSig=partieDuel.status+"|"+JSON.stringify(partieDuel.rounds||[])+"|"+signatureJoueur(mine);
+  const mine=partieDuel[roleDuel], ownSig=signatureVuePropre(partieDuel);
   if (ownSig === cleRenduDuel && partieDuel.status !== "waiting") {
-    const adv=partieDuel[roleDuel==="host"?"guest":"host"];
-    if (partieDuel.status === "playing" && adv) $("duelStatus").textContent=nomOpposant()+" · tour "+(adv.done?"terminé":Math.min((adv.roundIndex||0)+1,5)+"/5")+" · "+((adv.totalMoves||0)+(adv.moves||0))+" coups";
-    if (mine.done || mine.roundIndex>=5) renduFinDuel();
+    actualiserStatutAdversaire();
     return;
   }
   cleRenduDuel=ownSig;
@@ -865,7 +895,7 @@ function renduDuel() {
   $("chaine").replaceChildren(...pathAff.map(maillon)); $("chaine").scrollLeft=$("chaine").scrollWidth;
   $("chrono").hidden=true; $("saisie").hidden=true; $("bilan").replaceChildren();$("solution").replaceChildren();
   const here=path[path.length-1] || enFilm(pair[0]);
-  if(here.type==="film" && String(here.id)===String(pair[1].id)) { if(!syncDuel)setTimeout(terminerTourDuel,0); return; }
+  if(here.type==="film" && String(here.id)===String(pair[1].id)) { if(!pendingDuelWrites)setTimeout(terminerTourDuel,0); return; }
   const renderChoice=function(list){$("grille").replaceChildren(...list.map(function(e,i){
     const b=creer("button","carte"); if(e.type==="film" && String(e.id)===String(pair[1].id))b.classList.add("but");
     b.style.animationDelay=i*30+"ms"; b.append(image(e.img),creer("b","",e.nom),creer("span","",e.info));
@@ -885,45 +915,50 @@ function renduDuel() {
     $("titre").textContent="Choisis un film ou une série";
   }
 }
+
 function entreeCopie(e){return {type:String(e.type||""),id:e.id==null?"":e.id,nom:String(e.nom||""),img:e.img==null?null:e.img,info:String(e.info||"")};}
-async function sauverMonDuel(entry) {
+function sauverMonDuel(entry) {
   const ref=duelRef(codeDuel), key=roleDuel;
-  await window.fb.updateDoc(ref,{[key]:entry});
+  pendingDuelWrites++;
+  const operation=queueDuelWrites.catch(function(){}).then(function(){return window.fb.updateDoc(ref,{[key]:entry});});
+  queueDuelWrites=operation.catch(function(){}).finally(function(){
+    pendingDuelWrites=Math.max(0,pendingDuelWrites-1);
+  });
+  return operation;
 }
 async function coupDuel(e) {
-  if(!partieDuel||syncDuel||partieDuel.status!=="playing")return;
+  if(!partieDuel||partieDuel.status!=="playing")return;
   const moi=partieDuel[roleDuel], idx=moi.roundIndex, pair=partieDuel.rounds[idx];
   const next=Object.assign({},moi,{path:(moi.path||[]).concat([entreeCopie(e)]),moves:(moi.moves||0)+1});
-  syncDuel=true;
-  try { partieDuel[roleDuel]=next; renduDuel(); await sauverMonDuel(next); }
+  partieDuel[roleDuel]=next; renduDuel();
+  try { await sauverMonDuel(next); }
   catch(err){$("titre").textContent="Progression non synchronisée : "+err.message;}
-  finally{syncDuel=false;}
   if(next.path.length && next.path[next.path.length-1].type==="film" && String(next.path[next.path.length-1].id)===String(pair[1].id)) await terminerTourDuel();
 }
 async function passerTourDuel() {
-  if (!partieDuel || syncDuel || partieDuel.status !== "playing") return;
+  if (!partieDuel || partieDuel.status !== "playing") return;
   const old = partieDuel[roleDuel];
   if (!old || old.done || old.roundIndex >= 5) return;
   const ix = old.roundIndex, target = partieDuel.rounds[ix][1];
   if (!window.confirm("Passer ce tour ? Pénalité : +6 coups au total du duel. Le tour sera compté comme passé.")) return;
-  syncDuel = true;
   const record = { round: ix + 1, moves: (old.moves || 0) + PENALITE_DUEL, penalty: PENALITE_DUEL, skipped: true, links: 0, start: partieDuel.rounds[ix][0].title, end: target.title };
   const next = Object.assign({}, old, { roundIndex: ix + 1, path: [], moves: 0, totalMoves: (old.totalMoves || 0) + record.moves, results: (old.results || []).concat([record]), done: ix + 1 >= 5 });
-  try { partieDuel[roleDuel] = next; cleRenduDuel = ""; renduDuel(); await sauverMonDuel(next); }
+  partieDuel[roleDuel] = next; cleRenduDuel = ""; renduDuel();
+  try { await sauverMonDuel(next); }
   catch (e) { $("titre").textContent = "Tour passé, sauvegarde impossible : " + e.message; }
-  finally { syncDuel = false; }
 }
 
 async function terminerTourDuel() {
-  if(!partieDuel||syncDuel)return;
+  if(!partieDuel || finishDuelPending)return;
   const old=partieDuel[roleDuel]; if(!old || old.path.length<1)return;
   const target=partieDuel.rounds[old.roundIndex][1];
   if(!(old.path[old.path.length-1].type==="film" && String(old.path[old.path.length-1].id)===String(target.id)))return;
-  syncDuel=true;
+  finishDuelPending=true;
   const newIndex=old.roundIndex+1, record={round:old.roundIndex+1,moves:old.moves,links:Math.floor(old.moves/2),start:partieDuel.rounds[old.roundIndex][0].title,end:target.title};
   const next=Object.assign({},old,{roundIndex:newIndex,path:[],moves:0,totalMoves:(old.totalMoves||0)+old.moves,results:(old.results||[]).concat([record]),done:newIndex>=5});
-  try{partieDuel[roleDuel]=next;renduDuel();await sauverMonDuel(next);}catch(e){$("titre").textContent="Tour atteint, sauvegarde impossible : "+e.message;}
-  finally{syncDuel=false;}
+  partieDuel[roleDuel]=next; renduDuel();
+  try{await sauverMonDuel(next);}catch(e){$("titre").textContent="Tour atteint, sauvegarde impossible : "+e.message;}
+  finally{finishDuelPending=false;}
 }
 function renduFinDuel() {
   const moi=partieDuel[roleDuel], adv=partieDuel[roleDuel==="host"?"guest":"host"];
@@ -932,23 +967,28 @@ function renduFinDuel() {
   const finished=adv&&adv.done;
   let result="En attente de "+nomOpposant()+" pour terminer ses 5 tours…";
   if(finished){result=moi.totalMoves<adv.totalMoves?"Victoire !":moi.totalMoves>adv.totalMoves?"Défaite : "+nomOpposant()+" gagne.":"Égalité !";}
-  $("titre").textContent=result; $("duelStatus").textContent="Tes coups : "+moi.totalMoves+(adv?" · "+nomOpposant()+" : "+(adv.done?adv.totalMoves+" coups":"en cours"):"");
+  $("titre").textContent=result;
   const table=creer("table");table.style.margin="12px auto";table.style.borderCollapse="collapse";
   const head=creer("tr");["Tour","Trajet","Tes coups","Pénalité","Adversaire · coups"].forEach(function(x){head.append(creer("td","",x));});table.append(head);
-  (moi.results||[]).forEach(function(r,i){const ar=adv&&adv.results?adv.results[i]:null;const tr=creer("tr");tr.append(creer("td","",String(r.round)),creer("td","",r.start+" → "+r.end+(r.skipped?" · PASSÉ":"")),creer("td","",String(r.moves)),creer("td","",r.penalty?"+"+r.penalty+" coups":"—"),creer("td","",ar?String(ar.moves)+(ar.skipped?" (passé)":""):"—"));table.append(tr);});
+  (moi.results||[]).forEach(function(r,i){const ar=adv&&adv.results?adv.results[i]:null;const tr=creer("tr");tr.append(creer("td","",String(r.round)),creer("td","",r.start+" → "+r.end+(r.skipped?" · PASSÉ":"")),creer("td","",String(r.moves)),creer("td","",r.penalty?"+"+r.penalty+" coups":"—"),Object.assign(creer("td","",ar?String(ar.moves)+(ar.skipped?" (passé)":""):"—"),{id:"duel-opp-result-"+r.round}));table.append(tr);});
   $("bilan").replaceChildren(table);
 }
 function attendreDuel(code,role) {
-  if(stopDuel)stopDuel(); codeDuel=code;roleDuel=role;enregistrerCodeLocal(code);niveau="facile";cleRenduDuel="";
+  if(stopDuel)stopDuel(); codeDuel=code;roleDuel=role;enregistrerCodeLocal(code);niveau="facile";cleRenduDuel="";pendingDuelWrites=0;queueDuelWrites=Promise.resolve();finishDuelPending=false;
   const ref=duelRef(code);
   stopDuel=window.fb.onSnapshot(ref,function(snap){
     if(!snap.exists()){ $("titre").textContent="Cette partie n’existe plus.";return; }
     const incoming=decoderDuel(snap.data());
     const previous=partieDuel;
+    // Seed our board once from the match document. Thereafter it is owned exclusively
+    // by local actions: no snapshot (including our own acknowledged writes) may render
+    // or replace it. This prevents stale/remote snapshots replaying board animations.
+    if(previous) incoming[roleDuel]=previous[roleDuel];
+    const before=previous && roleDuel ? signatureVuePropre(previous) : "";
     partieDuel=incoming;
-    // The local view is rebuilt only when own progress/status changes. Opponent updates
-    // refresh the compact status without resetting local choices/path.
-    renduDuel();
+    const after=signatureVuePropre(incoming);
+    if(before!==after) renduDuel();
+    else actualiserStatutAdversaire();
   },function(e){$("titre").textContent="Duel indisponible : "+e.message;});
 }
 async function exigerCompteDuel() {
