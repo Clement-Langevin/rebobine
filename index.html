@@ -137,6 +137,7 @@ h2{font-size:26px;text-transform:uppercase;color:var(--or);text-align:center;lin
   <div class="barre">
     <button id="retour">↶ Retour</button>
     <button id="nouveau">⟳ Nouvelle partie</button>
+    <button id="skip" hidden>↷ Passer le défi · −5 pts</button>
   </div>
   <div class="chaine" id="chaine"></div>
   <h2 id="titre">Chargement...</h2>
@@ -158,7 +159,7 @@ h2{font-size:26px;text-transform:uppercase;color:var(--or);text-align:center;lin
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged }
+import { getAuth, GoogleAuthProvider, signInWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserSessionPersistence }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, updateDoc, runTransaction, onSnapshot, collection, query, where, orderBy, limit, getDocs }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -176,11 +177,14 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
+// Keep sign-in state scoped to this tab: Firebase local persistence otherwise broadcasts
+// account switches across same-origin tabs, making two players share one identity.
+const authReady = setPersistence(auth, browserSessionPersistence);
 const db = getFirestore(app);
 const googleProvider = new GoogleAuthProvider();
 window.utilisateur = null;
 window.pseudo = null;
-window.fb = { auth, db, googleProvider, signInWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, doc, getDoc, setDoc, updateDoc, runTransaction, onSnapshot, collection, query, where, orderBy, limit, getDocs };
+window.fb = { auth, authReady, db, googleProvider, signInWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, doc, getDoc, setDoc, updateDoc, runTransaction, onSnapshot, collection, query, where, orderBy, limit, getDocs };
 </script>
 
 <script>
@@ -192,6 +196,8 @@ const EXCLUS = [99, 10763, 10764, 10767];
 const POINTS = { facile: 10, moyen: 25, difficile: 40 };
 const dejaTires = new Set();
 let niveau = "facile", depart, arrivee, chemin = [], filmsActeur = [];
+const PENALITE_POINTS = 5, PENALITE_DUEL = 6;
+let cleRenduDuel = "", jetonRenduDuel = 0, uidDefi = "", pseudoDefi = "";
 let occupe = false, fini = false, pause = false, temps = 120, recherche = 0, dateDefi = "", attente;
 let partieDuel = null, codeDuel = null, roleDuel = null, stopDuel = null, syncDuel = false, statsJoueur = {};
 
@@ -281,12 +287,13 @@ function cleDate(decalage) {
   return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
 }
 
+function cleMemoire() { return "rebobine:" + (window.utilisateur ? window.utilisateur.uid : "invite"); }
 function lire() {
-  try { return JSON.parse(localStorage.getItem("rebobine")) || {}; } catch (e) { return {}; }
+  try { return JSON.parse(localStorage.getItem(cleMemoire())) || {}; } catch (e) { return {}; }
 }
 
 function ecrire(m) {
-  try { localStorage.setItem("rebobine", JSON.stringify(m)); } catch (e) {}
+  try { localStorage.setItem(cleMemoire(), JSON.stringify(m)); } catch (e) {}
 }
 
 function hasardFixe(texte) {
@@ -301,9 +308,10 @@ function hasardFixe(texte) {
 function majSerie() {
   const m = Object.assign({}, lire(), statsJoueur.defi || {});
   const serie = m.dernier === cleDate() || m.dernier === cleDate(-1) ? m.serie : 0;
-  const texte = m.faitAujourdhui === cleDate() ? "Défi du jour terminé ✓ " : "Un nouveau défi chaque jour ";
+  const consomme = m.faitAujourdhui === cleDate() || statsJoueur.defiTente === cleDate() || statsJoueur.dernierDefi === cleDate();
+  const texte = consomme ? "Défi du jour terminé ✓ " : "Un nouveau défi chaque jour ";
   $("serie").textContent = texte + "· série : " + serie + " 🔥 · record : " + (m.record || 0);
-  $("jour").disabled = m.faitAujourdhui === cleDate();
+  $("jour").disabled = consomme || !window.utilisateur || !window.pseudo;
 }
 
 /* Tirage */
@@ -356,10 +364,13 @@ function nouvellePartie() {
   faire(async function () {
     fini = true;
     pause = false;
+    $("skip").hidden = true;
     chemin = [];
     depart = null;
     arrivee = null;
     dateDefi = cleDate();
+    uidDefi = niveau === "jour" && window.utilisateur ? window.utilisateur.uid : "";
+    pseudoDefi = niveau === "jour" ? (window.pseudo || "") : "";
     viderSaisie();
     $("saisie").hidden = true;
     ["defi", "chaine", "grille", "bilan", "solution"].forEach(function (id) { $(id).replaceChildren(); });
@@ -368,11 +379,23 @@ function nouvellePartie() {
     document.querySelectorAll(".niveau").forEach(function (b) { b.classList.toggle("actif", b.dataset.n === niveau); });
     majSerie();
     [depart, arrivee] = await tirage();
+    if (niveau === "jour") {
+      if (!uidDefi || !pseudoDefi) throw new Error("Connecte-toi avec un pseudo pour jouer le défi du jour.");
+      const f = window.fb, ref = f.doc(f.db, "joueurs", uidDefi), jour = dateDefi;
+      await f.runTransaction(f.db, async function(tx) {
+        const snap = await tx.get(ref), actuel = snap.exists() ? snap.data() : {};
+        if (actuel.defiTente === jour || actuel.dernierDefi === jour) throw new Error("Défi du jour déjà joué. Reviens demain.");
+        tx.set(ref, { pseudo: pseudoDefi, defiTente: jour }, { merge: true });
+      });
+      statsJoueur.defiTente = jour;
+      majSerie();
+    }
     chemin = [enFilm(depart)];
     $("defi").append(afficheDefi(depart, "DÉPART"), creer("div", "fleche", "➜"), afficheDefi(arrivee, "ARRIVÉE"));
     await afficher();
     temps = 120;
     fini = false;
+    $("skip").hidden = false;
     $("chrono").hidden = niveau !== "difficile";
     majChrono();
   });
@@ -437,6 +460,7 @@ async function afficher() {
 
 function victoire(liens) {
   fini = true;
+  $("skip").hidden = true;
   $("titre").textContent = "Gagné en " + liens + " lien(s) !";
   $("defi").lastElementChild.classList.add("gagne");
 
@@ -448,9 +472,9 @@ function victoire(liens) {
       m.record = Math.max(m.serie, m.record || 0);
       m.dernier = dateDefi;
     }
-    m.faitAujourdhui = cleDate();
+    m.faitAujourdhui = dateDefi;
     ecrire(m);
-    if(window.utilisateur){statsJoueur.defi={serie:m.serie,record:m.record,dernier:m.dernier,faitAujourdhui:m.faitAujourdhui};window.fb.setDoc(window.fb.doc(window.fb.db,"joueurs",window.utilisateur.uid),{defi:statsJoueur.defi},{merge:true}).catch(function(){});}
+    if(uidDefi){statsJoueur.defi={serie:m.serie,record:m.record,dernier:m.dernier,faitAujourdhui:m.faitAujourdhui};window.fb.setDoc(window.fb.doc(window.fb.db,"joueurs",uidDefi),{defi:statsJoueur.defi},{merge:true}).catch(function(){});}
     majSerie();
   }
 
@@ -483,33 +507,83 @@ function calculerPoints(liens) {
 
 async function enregistrerScore(liens) {
   const pts = calculerPoints(liens);
-  const u = window.utilisateur;
+  const u = niveau === "jour" ? (uidDefi ? { uid: uidDefi } : null) : window.utilisateur;
   if (!u) {
     $("solution").textContent = "Connecte-toi pour gagner " + pts + " point(s) au classement 🏆";
     return;
   }
-  if (!window.pseudo) {
+  if (!(mode === "jour" ? pseudoDefi : window.pseudo)) {
     $("solution").textContent = "Choisis un pseudo pour enregistrer tes points 🏆";
     return;
   }
   try {
-    const f = window.fb;
-    const ref = f.doc(f.db, "joueurs", u.uid);
-    const snap = await f.getDoc(ref);
-    const actuel = snap.exists() ? snap.data() : {};
-    const dernierJour = actuel.dernierDefi || "";
-    const ajoutJour = niveau === "jour" && dernierJour !== dateDefi;
-    await f.setDoc(ref, {
-      pseudo: window.pseudo,
-      points: (actuel.points || 0) + pts,
-      victoires: (actuel.victoires || 0) + 1,
-      dernierDefi: ajoutJour ? dateDefi : dernierJour
-    }, { merge: true });
-    $("solution").textContent = "+" + pts + " points au classement 🏆";
+    const f = window.fb, ref = f.doc(f.db, "joueurs", u.uid), mode = niveau, jour = dateDefi;
+    const resultat = await f.runTransaction(f.db, async function(tx) {
+      const snap = await tx.get(ref), actuel = snap.exists() ? snap.data() : {};
+      const points = Number(actuel.points) || 0;
+      if (mode === "jour" && (actuel.dernierDefi === jour || actuel.defiTente !== jour)) return { points: 0, dejaFait: true };
+      tx.set(ref, {
+        pseudo: mode === "jour" ? pseudoDefi : window.pseudo,
+        points: points + pts,
+        victoires: (Number(actuel.victoires) || 0) + 1,
+        dernierDefi: mode === "jour" ? jour : (actuel.dernierDefi || "")
+      }, { merge: true });
+      return { points: pts, dejaFait: false };
+    });
+    $("solution").textContent = resultat.dejaFait ? "Défi du jour déjà comptabilisé : aucun point ajouté." : "+" + resultat.points + " points au classement 🏆";
   } catch (e) {
     $("solution").textContent = "Score non enregistré : " + e.message;
   }
 }
+
+async function enregistrerPassage(mode, jour) {
+  const u = mode === "jour" ? (uidDefi ? { uid: uidDefi } : null) : window.utilisateur;
+  if (!u) return "invite";
+  const f = window.fb, ref = f.doc(f.db, "joueurs", u.uid);
+  return f.runTransaction(f.db, async function(tx) {
+    const snap = await tx.get(ref), actuel = snap.exists() ? snap.data() : {};
+    const points = Math.max(0, Number(actuel.points) || 0);
+    if (mode === "jour" && (actuel.dernierDefi === jour || actuel.defiTente !== jour)) return "deja";
+    tx.set(ref, {
+      pseudo: mode === "jour" ? (pseudoDefi || actuel.pseudo || "Joueur") : (window.pseudo || actuel.pseudo || "Joueur"),
+      points: Math.max(0, points - PENALITE_POINTS),
+      dernierDefi: mode === "jour" ? jour : (actuel.dernierDefi || "")
+    }, { merge: true });
+    return mode === "jour" ? "jour" : "solo";
+  });
+}
+
+async function passerDefi() {
+  if (fini || partieDuel || occupe || !depart || !arrivee) return;
+  const mode = niveau, jour = dateDefi;
+  const message = mode === "jour"
+    ? "Passer ce défi du jour ? Pénalité : −5 points (sans jamais descendre sous 0). Le défi sera marqué comme terminé et ne pourra pas être rejoué aujourd'hui."
+    : "Passer ce défi ? Pénalité : −5 points (sans jamais descendre sous 0). Tu ne gagneras aucun point pour ce défi.";
+  if (!window.confirm(message)) return;
+  fini = true;
+  $("skip").hidden = true;
+  $("saisie").hidden = true;
+  $("grille").replaceChildren();
+  viderSaisie();
+  $("titre").textContent = "Défi passé — aucun point gagné.";
+  $("bilan").replaceChildren(); $("solution").textContent = "Pénalité appliquée : −" + PENALITE_POINTS + " point(s).";
+  if (mode === "jour") {
+    const m = Object.assign({}, lire(), statsJoueur.defi || {});
+    m.faitAujourdhui = jour; ecrire(m);
+    statsJoueur.defi = Object.assign({}, statsJoueur.defi || {}, { faitAujourdhui: jour });
+    if (window.utilisateur) {
+      window.fb.setDoc(window.fb.doc(window.fb.db, "joueurs", window.utilisateur.uid), { defi: statsJoueur.defi }, { merge: true }).catch(function(){});
+    }
+    majSerie();
+  }
+  try {
+    if (mode === "jour" && uidDefi && window.utilisateur && window.utilisateur.uid !== uidDefi) throw new Error("Le compte utilisé a changé : reconnecte-toi au compte du défi.");
+    const resultat = await enregistrerPassage(mode, jour);
+    if (resultat === "deja") $("solution").textContent = "Défi du jour déjà consommé : aucune pénalité supplémentaire.";
+    else if (resultat === "invite") $("solution").textContent = "Défi passé : aucun point gagné. Connecte-toi pour appliquer la pénalité de −5 points au classement.";
+  } catch (e) { $("solution").textContent = "Défi passé, mais pénalité non enregistrée : " + e.message; }
+}
+$("skip").onclick = passerDefi;
 
 function proposer(f) {
   if (fini || occupe) return;
@@ -586,6 +660,7 @@ setInterval(function () {
   majChrono();
   if (temps === 0) {
     fini = true;
+    $("skip").hidden = true;
     viderSaisie();
     $("saisie").hidden = true;
     $("grille").replaceChildren();
@@ -686,12 +761,13 @@ function decoderTours(tours) {
 function decoderDuel(data) { const duel=Object.assign({},data); duel.rounds=decoderTours(data.rounds); return duel; }
 function entreeDuel(uid,pseudo,start) { return {uid:uid,pseudo:pseudo,roundIndex:0,path:start?[entreeCopie(enFilm(start))]:[],moves:0,totalMoves:0,results:[],done:false}; }
 function duelRef(code) { return window.fb.doc(window.fb.db,"parties",code); }
-function enregistrerCodeLocal(code) { try { localStorage.setItem(CLE_DUEL,code); } catch(e){} }
+function cleDuelLocale() { return CLE_DUEL + ":" + (window.utilisateur ? window.utilisateur.uid : "invite"); }
+function enregistrerCodeLocal(code) { try { localStorage.setItem(cleDuelLocale(),code); } catch(e){} }
 function cacherSoloPourDuel(on) {
   ["retour","nouveau"].forEach(function(id){ $(id).disabled=on; });
   document.querySelectorAll(".niveau").forEach(function(b){b.disabled=on;});
   $("jour").disabled=on || ((statsJoueur.defi && statsJoueur.defi.faitAujourdhui || lire().faitAujourdhui)===cleDate());
-  $("duelStatus").hidden=!on; $("duelActions").hidden=!on;
+  $("duelStatus").hidden=!on; $("duelActions").hidden=!on; $("skip").hidden=on || fini;
 }
 async function abandonnerDuel() {
   const old=partieDuel, code=codeDuel;
@@ -701,7 +777,7 @@ async function abandonnerDuel() {
   }
   if(stopDuel){stopDuel();stopDuel=null;}
   partieDuel=null;codeDuel=null;roleDuel=null;syncDuel=false;
-  try{localStorage.removeItem(CLE_DUEL);}catch(e){}
+  try{localStorage.removeItem(cleDuelLocale());}catch(e){}
   cacherSoloPourDuel(false); $("duelStatus").hidden=true; $("duelActions").hidden=true;
   niveau="facile"; nouvellePartie();
 }
@@ -733,8 +809,11 @@ function actionsDuel() {
     catch(e){$("titre").textContent="Retour non synchronisé : "+e.message;}
     finally{syncDuel=false;}
   };
+  const pass=creer("button","","Passer ce tour · +6 coups");
+  const meNow=partieDuel && partieDuel[roleDuel]; pass.disabled=!meNow || meNow.done || syncDuel;
+  pass.onclick=passerTourDuel;
   const b=creer("button","","Quitter le duel"); b.onclick=abandonnerDuel;
-  wrap.replaceChildren(back,b);
+  wrap.replaceChildren(back,pass,b);
 }
 async function lancerDuel(){
   if(roleDuel!=="host"||!codeDuel)return;
@@ -745,13 +824,24 @@ async function quitterSalon(){
   if(roleDuel!=="guest"||!codeDuel)return;
   try{await window.fb.runTransaction(window.fb.db,async function(tx){const ref=duelRef(codeDuel),snap=await tx.get(ref);if(!snap.exists())throw new Error("Salon introuvable.");const g=snap.data();if(g.status!=="waiting"||g.guestUid!==window.utilisateur.uid)throw new Error("Le salon a déjà démarré.");tx.update(ref,{guestUid:"",guest:null});});}
   catch(e){$("titre").textContent="Impossible de quitter le salon : "+e.message;return;}
-  if(stopDuel){stopDuel();stopDuel=null;}partieDuel=null;codeDuel=null;roleDuel=null;try{localStorage.removeItem(CLE_DUEL);}catch(e){}
+  if(stopDuel){stopDuel();stopDuel=null;}partieDuel=null;codeDuel=null;roleDuel=null;try{localStorage.removeItem(cleDuelLocale());}catch(e){}
   cacherSoloPourDuel(false);$("duelStatus").hidden=true;$("duelActions").hidden=true;$("panneau").hidden=true;niveau="facile";nouvellePartie();
 }
 function nomOpposant() { return partieDuel && partieDuel[roleDuel==="host"?"guest":"host"] ? partieDuel[roleDuel==="host"?"guest":"host"].pseudo : "Adversaire"; }
+function signatureJoueur(j) { return JSON.stringify(j || null); }
 function renduDuel() {
   if(!partieDuel || !roleDuel)return;
-  cacherSoloPourDuel(true); actionsDuel();
+  cacherSoloPourDuel(true);
+  const mine=partieDuel[roleDuel], ownSig=partieDuel.status+"|"+JSON.stringify(partieDuel.rounds||[])+"|"+signatureJoueur(mine);
+  if (ownSig === cleRenduDuel && partieDuel.status !== "waiting") {
+    const adv=partieDuel[roleDuel==="host"?"guest":"host"];
+    if (partieDuel.status === "playing" && adv) $("duelStatus").textContent=nomOpposant()+" · tour "+(adv.done?"terminé":Math.min((adv.roundIndex||0)+1,5)+"/5")+" · "+((adv.totalMoves||0)+(adv.moves||0))+" coups";
+    if (mine.done || mine.roundIndex>=5) renduFinDuel();
+    return;
+  }
+  cleRenduDuel=ownSig;
+  const renderToken=++jetonRenduDuel;
+  actionsDuel();
   const moi=partieDuel[roleDuel], adv=partieDuel[roleDuel==="host"?"guest":"host"];
   const tours=partieDuel.rounds||[];
   if(partieDuel.status==="abandoned") {
@@ -782,11 +872,11 @@ function renduDuel() {
     b.onclick=function(){coupDuel(e);}; return b;
   }));};
   if(here.type==="film") {
-    distributionDe(here.id).then(function(cast){if(partieDuel && codeDuel)renderChoice(cast.slice(0,18).map(enActeur));}).catch(function(e){$("titre").textContent="Erreur : "+e.message;});
+    distributionDe(here.id).then(function(cast){if(partieDuel && codeDuel && renderToken===jetonRenduDuel)renderChoice(cast.slice(0,18).map(enActeur));}).catch(function(e){$("titre").textContent="Erreur : "+e.message;});
     $("titre").textContent="Choisis un acteur";
   } else {
     filmographie(here.id).then(function(list){
-      if(!partieDuel || !codeDuel)return;
+      if(!partieDuel || !codeDuel || renderToken!==jetonRenduDuel)return;
       const used=path.filter(function(x){return x.type==="film";}).map(function(x){return String(x.id);});
       const choices=list.filter(function(f){return !used.includes(String(f.id)) && (String(f.id)===String(pair[1].id) || ((f.vote_count||0)>100 && !(f.genre_ids||[]).includes(99)));})
         .sort(function(a,b){return b.vote_count-a.vote_count;}).slice(0,60).map(enFilm);
@@ -810,6 +900,20 @@ async function coupDuel(e) {
   finally{syncDuel=false;}
   if(next.path.length && next.path[next.path.length-1].type==="film" && String(next.path[next.path.length-1].id)===String(pair[1].id)) await terminerTourDuel();
 }
+async function passerTourDuel() {
+  if (!partieDuel || syncDuel || partieDuel.status !== "playing") return;
+  const old = partieDuel[roleDuel];
+  if (!old || old.done || old.roundIndex >= 5) return;
+  const ix = old.roundIndex, target = partieDuel.rounds[ix][1];
+  if (!window.confirm("Passer ce tour ? Pénalité : +6 coups au total du duel. Le tour sera compté comme passé.")) return;
+  syncDuel = true;
+  const record = { round: ix + 1, moves: (old.moves || 0) + PENALITE_DUEL, penalty: PENALITE_DUEL, skipped: true, links: 0, start: partieDuel.rounds[ix][0].title, end: target.title };
+  const next = Object.assign({}, old, { roundIndex: ix + 1, path: [], moves: 0, totalMoves: (old.totalMoves || 0) + record.moves, results: (old.results || []).concat([record]), done: ix + 1 >= 5 });
+  try { partieDuel[roleDuel] = next; cleRenduDuel = ""; renduDuel(); await sauverMonDuel(next); }
+  catch (e) { $("titre").textContent = "Tour passé, sauvegarde impossible : " + e.message; }
+  finally { syncDuel = false; }
+}
+
 async function terminerTourDuel() {
   if(!partieDuel||syncDuel)return;
   const old=partieDuel[roleDuel]; if(!old || old.path.length<1)return;
@@ -830,17 +934,21 @@ function renduFinDuel() {
   if(finished){result=moi.totalMoves<adv.totalMoves?"Victoire !":moi.totalMoves>adv.totalMoves?"Défaite : "+nomOpposant()+" gagne.":"Égalité !";}
   $("titre").textContent=result; $("duelStatus").textContent="Tes coups : "+moi.totalMoves+(adv?" · "+nomOpposant()+" : "+(adv.done?adv.totalMoves+" coups":"en cours"):"");
   const table=creer("table");table.style.margin="12px auto";table.style.borderCollapse="collapse";
-  const head=creer("tr");["Tour","Trajet","Tes coups"].forEach(function(x){head.append(creer("td","",x));});table.append(head);
-  (moi.results||[]).forEach(function(r,i){const ar=adv&&adv.results?adv.results[i]:null;const tr=creer("tr");tr.append(creer("td","",String(r.round)),creer("td","",r.start+" → "+r.end),creer("td","",String(r.moves)),creer("td","",ar?String(ar.moves):"—"));table.append(tr);});
-  head.append(creer("td","",nomOpposant()+" · coups"));
+  const head=creer("tr");["Tour","Trajet","Tes coups","Pénalité","Adversaire · coups"].forEach(function(x){head.append(creer("td","",x));});table.append(head);
+  (moi.results||[]).forEach(function(r,i){const ar=adv&&adv.results?adv.results[i]:null;const tr=creer("tr");tr.append(creer("td","",String(r.round)),creer("td","",r.start+" → "+r.end+(r.skipped?" · PASSÉ":"")),creer("td","",String(r.moves)),creer("td","",r.penalty?"+"+r.penalty+" coups":"—"),creer("td","",ar?String(ar.moves)+(ar.skipped?" (passé)":""):"—"));table.append(tr);});
   $("bilan").replaceChildren(table);
 }
 function attendreDuel(code,role) {
-  if(stopDuel)stopDuel(); codeDuel=code;roleDuel=role;enregistrerCodeLocal(code);niveau="facile";
+  if(stopDuel)stopDuel(); codeDuel=code;roleDuel=role;enregistrerCodeLocal(code);niveau="facile";cleRenduDuel="";
   const ref=duelRef(code);
   stopDuel=window.fb.onSnapshot(ref,function(snap){
     if(!snap.exists()){ $("titre").textContent="Cette partie n’existe plus.";return; }
-    partieDuel=decoderDuel(snap.data());renduDuel();
+    const incoming=decoderDuel(snap.data());
+    const previous=partieDuel;
+    partieDuel=incoming;
+    // The local view is rebuilt only when own progress/status changes. Opponent updates
+    // refresh the compact status without resetting local choices/path.
+    renduDuel();
   },function(e){$("titre").textContent="Duel indisponible : "+e.message;});
 }
 async function exigerCompteDuel() {
@@ -904,7 +1012,7 @@ function panneauDuel() {
 }
 $("ouvrirDuel").onclick=function(){ouvrirMenu(false);panneauDuel();};
 async function reprendreDuelSiPossible(){
-  let code="";try{code=localStorage.getItem(CLE_DUEL)||"";}catch(e){}
+  let code="";try{code=localStorage.getItem(cleDuelLocale())||"";}catch(e){}
   if(!code||!window.utilisateur||!window.pseudo)return;
   try{const s=await window.fb.getDoc(duelRef(code));if(!s.exists())return;const g=s.data();const role=g.hostUid===window.utilisateur.uid?"host":g.guestUid===window.utilisateur.uid?"guest":null;if(role)attendreDuel(code,role);}
   catch(e){}
@@ -937,7 +1045,12 @@ document.querySelectorAll(".niveau").forEach(function (b) {
 
 $("jour").onclick = function () {
   if (occupe || partieDuel) return;
-  if ((statsJoueur.defi && statsJoueur.defi.faitAujourdhui || lire().faitAujourdhui) === cleDate()) {
+  if (!window.utilisateur || !window.pseudo) {
+    alert("Le défi du jour nécessite un compte connecté et un pseudo : sa progression est enregistrée une fois par compte.");
+    afficherCompte();
+    return;
+  }
+  if ((statsJoueur.defi && statsJoueur.defi.faitAujourdhui || lire().faitAujourdhui) === cleDate() || statsJoueur.defiTente === cleDate() || statsJoueur.dernierDefi === cleDate()) {
     $("titre").textContent = "Tu as déjà fait le défi du jour, reviens demain !";
     ouvrirMenu(false);
     return;
@@ -1080,7 +1193,7 @@ function majCompte() {
 window.addEventListener("load", function () {
   const attendre=setInterval(function(){
     if(!window.fb)return;clearInterval(attendre);
-    window.fb.onAuthStateChanged(window.fb.auth,async function(u){
+    window.fb.authReady.then(function(){ return window.fb.onAuthStateChanged(window.fb.auth,async function(u){
       window.utilisateur=u;window.pseudo=null;statsJoueur={};
       if(u){
         try{window.pseudo=await pseudoDuCompte(u.uid);}catch(e){window.pseudo=null;}
@@ -1090,7 +1203,7 @@ window.addEventListener("load", function () {
       majCompte();majSerie();
       if(u)await reprendreDuelSiPossible();
       if(!partieDuel && !depart)nouvellePartie();
-    });
+    }); }).catch(function(e){ console.error("Auth tab isolation unavailable:",e); });
   },50);
 });
 majSerie();
